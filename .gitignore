@@ -1,0 +1,19 @@
+# Generated builds and local state
+/build/
+/out/
+/.cache/
+/.local/
+/.research/
+/benchmark-results/
+/node-data/
+/pool-data/
+/config.local.*
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.vscode/
+.idea/

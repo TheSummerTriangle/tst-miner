@@ -1,0 +1,44 @@
+# Hardware and platform compatibility
+
+As of 2026-12-03, **TST Miner has no implementation, verified hardware support or
+benchmark results**. Available test equipment is not a compatibility claim.
+
+| Target hardware | Memory supplied by project owner | Intended first backend | Priority | TST validation |
+| --- | --- | --- | --- | --- |
+| NVIDIA RTX 3080 (Ampere) | 12 GB | CUDA | Initial | Not tested |
+| AMD Vega Frontier Edition (Vega/GCN) | 16 GB | OpenCL | Initial | Not tested |
+| AMD Vega 64 (Vega/GCN) | 8 GB | OpenCL | Next | Not tested |
+| AMD RX 580 (Polaris/GCN) | Capacity not specified; confirm exact card | OpenCL | Next | Not tested |
+| NVIDIA Turing, Ada, Blackwell and future architectures | Model-dependent | CUDA, subject to compiler/driver availability | Extensibility target | Not tested |
+| AMD RDNA and future architectures | Model-dependent | OpenCL first; Vulkan candidate | Extensibility target | Not tested |
+
+Windows and Linux are both product targets; neither is supported by a TST Miner
+binary yet. Windows GPU memory budgets and display use can reduce available VRAM;
+installed capacity alone does not establish viability. No minimum VRAM is set.
+Historical upstream claims of 4–6 GB operation apply to those miners and versions,
+not to TST Miner. Do not recommend unsupported legacy operating systems just to
+meet an old miner's memory threshold.
+
+## Qualification record required for support
+
+Each future verified row must identify exact GPU model/revision, usable VRAM,
+OS/kernel, driver/runtime, backend, toolkit/compiler, TST revision and workload
+configuration. It needs correct proofs against the CPU oracle, accepted protocol
+fixtures, observed allocation high-water mark, cancellation/fault handling,
+telemetry availability and a linked stability/benchmark receipt.
+
+Mark capabilities independently: enumerated, solver-correct, pool-tested,
+solo-tested, telemetry-tested and stability-tested. Detection or a kernel compile
+is not mining support. Missing board-power or temperature sensors remain explicit;
+never present missing values as zero.
+
+Multiple identical GPUs, multiple different GPUs and mixed NVIDIA/AMD rigs require
+separate tests. Deduplicate devices across APIs by stable identity; do not schedule
+the same physical GPU twice. Record aggregate and per-device behavior, CPU load,
+nonce uniqueness and isolation when a worker fails.
+
+Kernel capability checks must cover usable allocation sizes, workgroup/local
+memory limits, integer operations and the atomics actually used. Query the
+OpenCL extensions or Vulkan features on each OS/driver; do not infer them solely
+from GPU marketing names. Unsupported capabilities should produce an explanation
+and a safe disabled device, not a crash or an unverified fallback.

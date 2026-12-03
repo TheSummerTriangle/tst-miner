@@ -1,0 +1,76 @@
+# TST Miner
+
+A community mining suite for **Swap (XWP), Cuckaroo29s**, from **The Summer Triangle**.
+
+Our goal is the highest-performing, most energy-efficient and user-friendly
+open-source Swap miner we can build and validate. TST Miner is completely free,
+with **permanently zero developer fees**. There will be no fee mining, mandatory
+accounts, telemetry, advertisements or required proprietary services.
+
+**Status: Phase 0 foundation complete. There is no runnable miner yet.**
+No GPU, operating system, pool or performance result is verified by TST Miner.
+This project is independent of Vega.cpp and Vega Control Center.
+
+## Planned capabilities
+
+- Native NVIDIA and AMD engines; Windows and Linux; single, multiple and mixed
+  vendor GPUs, with modern and legacy support where validated and practical.
+- Public pools, integrated solo mining and an integrated personal LAN pool.
+- Automatic official Swap node installation, synchronization and management.
+- Official wallet handoff using **public receiving addresses only**. Never enter
+  a private key, view key, wallet password or recovery seed into TST Miner.
+- A graphical setup wizard and an independently usable headless CLI.
+- GPU detection and consent-based tuning with Efficiency, Balanced and Maximum
+  Performance profiles.
+- Local temperature, board power, VRAM, throughput and efficiency monitoring.
+
+Mining always requires an explicit user start. Installation, opening the GUI,
+node synchronization and device discovery must never start mining.
+Node RPC, local control and pool listeners bind to localhost by default. LAN pool
+access requires an explicit interface selection and access configuration.
+
+Solo and personal LAN modes use a local Swap node and pay its configured public
+address directly. They require no external mining service. Internet access is
+needed for blockchain synchronization and peers, optional downloads and public
+pool connections; an isolated node cannot follow the public chain.
+Public pool operator fees and blockchain transaction fees are external costs,
+not TST Miner developer fees, and must be shown when known.
+
+## Technical direction
+
+A C++20 core, a CPU correctness reference, CUDA for the first NVIDIA backend and
+OpenCL for the first AMD backend. Vulkan remains an evaluated future option.
+The engine will be independent of GUI, node, wallet and pool services.
+Ampere and Vega are initial priorities; extensibility is a design goal, not a
+compatibility claim.
+
+## Project documents
+
+- [Roadmap](ROADMAP.md): staged milestones and acceptance gates.
+- [Architecture](docs/ARCHITECTURE.md): module boundaries and backend decisions.
+- [Upstream research](docs/UPSTREAM.md): consensus, protocols, reuse and licenses.
+- [Benchmark methodology](docs/BENCHMARKS.md): correctness and reproducibility.
+- [Compatibility](docs/COMPATIBILITY.md): targets versus verified support.
+- [Agent guidance](AGENTS.md): scope and development rules.
+
+## Repository layout
+
+`src/` is reserved for native engine and CLI work; `services/` for node and pool
+adapters; `apps/` for the future GUI; `tests/fixtures/` for public correctness and
+protocol fixtures; `benchmarks/` for the future harness; and `third_party/` for
+explicitly reviewed dependencies. These currently contain planning notes only.
+Phase 0 includes no GPU engine, GUI implementation, vendored miner or downloaded
+binary. No build or mining command is available.
+
+## Contributing and license
+
+Start with the [next scoped milestone](ROADMAP.md). Contributions must preserve
+zero fees, public-address-only wallet integration, explicit mining consent and
+upstream notices. Publish evidence before making speed or compatibility claims.
+
+Copyright (c) 2026 TST Miner contributors.
+
+Original TST Miner contributions, including these documents, are licensed under
+**GPL-3.0-or-later**; see [LICENSE](LICENSE). The zero-fee promise is project policy,
+not an extra restriction on recipients' GPL rights. Upstream components retain
+their own licenses. No research-only code is incorporated by this foundation.
