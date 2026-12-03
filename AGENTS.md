@@ -60,55 +60,30 @@
 
 ## Current checkpoint
 
-CUDA solver source is implemented on `phase2a/cuda-solver`, based on accepted
-CUDA preparation `129746a`, in isolated `~/TST-Miner-cuda-solver`. No main merge;
-separate earlier worktrees and local files are preserved.
+Worktree `~/TST-Miner-cuda-validation`, branch `phase2a/cuda-validation`, based on
+solver `9918275`. No merge. See `docs/CUDA-VALIDATION.md` for the retained receipt.
+Native Release build on RTX 3080 12 GB / Windows 11 / driver 621.01 / CUDA 13.5.37 /
+MSVC toolset 14.52.37025 passes. Seven focused CTest checks and eight native reduced
+assertions pass, including a real 10-bit positive proof against the reduced Swap
+oracle, CPU agreement at 10/12 bits, allocation caps and cancellation after a real
+kernel. No full-size graph or mainnet qualification. Windows portability changes:
+NOMINMAX for Stratum and a test-only MSVC x64 sys/param endian shim; official
+consensus source stays unmodified. Native-only test extensions are explicitly opt-in.
 
-Foundation: pinned Tromp Cuckaroo mean/graph algorithms, GPL-2.0-or-later option
-selected with attribution and per-file admission in `third_party/README.md`.
-GGM3 was evaluated but not imported (Cuckarood semantics and unresolved file grant).
-Implementation: optional nvcc→embedded PTX→Driver API generation/leaf peeling/
-compaction, bounded deterministic CPU cycle recovery and CPU verification. Exact
-original IDs and 32-edge Swap rules are retained. No optimized bucket kernels,
-fee controllers or vendor binaries imported. Native CUDA source is uncompiled
-and GPU execution is unverified; do not describe it as tested GPU functionality.
+Certificate remediation succeeded using official Microsoft PCA 2024, fingerprint
+verification against the existing trusted issuer, and LocalMachine CA import.
+Installer OPC integrity/package signatures verified; C++/SDK offline installation
+completed (3010 reboot requested; not performed). CUDA/Compute Sanitizer/CMake
+reused. Exact original SSH policy restored; connectivity verified, temporary proxy
+settings/tunnels/listeners removed. Driver, GPU controls, existing projects and
+suspended Swap node preserved. Private installation receipts remain outside Git.
 
-`CudaSolver` implements the existing interface; `cuda_execution.hpp` exposes
-configuration, memory planning and executor injection. Host/device payload,
-logical work, survivor slots and cooperative stop/deadline are bounded. Stale
-cancellation clears candidates; caller identity checks still guard return races.
-Driver/module/stream/buffer failures unwind resources; cleanup faults invalidate
-results. Stage wall times and completed-graph throughput are explicit.
-
-Essential validation: complete default CPU-only Debug build on Debian/GCC passed
-without warnings, with one low-priority build worker. Eight focused CTest checks
-passed (1586 assertions plus help): CPU solver 227 + CLI 20, shared GPU arithmetic/
-serial execution host suite 1228, resource interface 73, disabled info CLI 8,
-offline CUDA CLI 27 and PTX embedding 3. Reduced 10/12-bit candidates match the
-CPU reference and modified reduced Swap oracles; sampled block outputs also match
-the unchanged official 29-bit edge oracle. These are NOT positive mainnet proof
-validation or native CUDA compilation. CUDA-ON configure correctly fails because
-no toolkit exists here. No SDK installed, Atlas access or GPU work performed.
-Unchanged consensus/protocol receipts are retained; no redundant audit/run.
-
-Safe controls: help/startup is inert; `tst-cuda-solve --plan` uses no driver.
-Synthetic work needs `--run`; 29-bit work additionally needs `--allow-full-size`
-and explicit larger memory/work budgets. Default budgets refuse full-size before
-GPU initialization. The 6.5 GiB device payload plan is calculated, not measured.
-`tst-cuda-solver-tests --native --run [--device N]` is a separately opt-in reduced
-GPU differential test with a cooperative 30-second deadline, never in CTest.
-Read `docs/CUDA.md` before future native compilation/testing. Use existing thermal
-protections and an external watchdog for authorized GPU runs; cooperative tokens
-cannot preempt synchronous driver calls or a hardware hang.
-
-The Swap daemon/supervisor and its automatic capture/monitoring remain suspended
-pending laptop migration. Boot startup is disabled; blockchain data, binaries,
-config and captures are preserved. Do not restart/query/modify them. The
-historical authoritative mainnet fixture CTest/gate remains open and unchanged.
-No live mining, public-pool connection/hosting, GUI or Vega work occurred.
-
-Stop after committing/pushing this branch. Next scoped task: Atlas native toolkit
-build, reduced differential + Compute Sanitizer/cancellation/resource checks;
-only after those pass consider a separately authorized bounded 29-bit synthetic
-run. Windows, GPU memory/performance/stability and mainnet consensus remain
-unqualified. Do not merge unaccepted consensus-dependent work into main.
+STOP: Compute Sanitizer memcheck cannot initialize WDDM debugger interface (exit
+99, eight initialization errors). NVIDIA's EnableDebuggerInterface.bat enables
+HKLM NVIDIA Corporation/GPUDebugger EnableInterface; not executed under the
+no-driver-changes constraint. No further GPU tests or repeated installer attempts.
+Next task needs a scoped resolution of this debugger setting, then one focused
+memcheck pass. Sanitizer acceptance, authoritative mainnet fixture, full-size,
+stability/performance and release qualification remain open. Never call the leak
+summary a memcheck pass. No live mining, pool hosting, GUI or Vega infrastructure
+work. Stop after committing/pushing the validation changes; never merge to main.

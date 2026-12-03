@@ -1,12 +1,11 @@
 # CUDA Cuckaroo29s solver (Phase 2A)
 
-Source implements a complete GPU-generation/trimming → CPU-discovery/recovery →
-CPU-verification pipeline. **Native CUDA source is uncompiled and hardware
-execution is unverified.** Only CPU builds, shared arithmetic and serial emulation
-are tested here. RTX 3080 12 GB is the first validation target. No GPU compatibility,
-performance or mainnet consensus acceptance is declared. The authoritative
-historical mainnet positive-proof gate stays open; the separate node remains
-suspended with its migration files preserved.
+Source implements GPU generation/trimming, CPU recovery and CPU verification.
+Native compilation and reduced 10/12-bit execution now pass on the RTX 3080 12 GB
+under Windows; see [validation receipt](CUDA-VALIDATION.md). Compute Sanitizer
+initialization is blocked by the WDDM debugger configuration, so acceptance remains
+partial. No full-size execution, mainnet compatibility or performance claim follows.
+The authoritative mainnet fixture gate stays open; the node remains suspended.
 
 ## Foundation and exact Swap rules
 
@@ -77,8 +76,9 @@ Do not execute these GPU commands without the operator's scoped authorization an
 existing GPU thermal supervision/watchdog. The native test has a cooperative
 30-second deadline, checks known reduced seed 0/nonce 18 at 10 bits and seed 0/
 nonce 0 at 12 bits against the CPU solver and the modified reduced Swap oracles.
-It does not qualify mainnet, performance or stability. No GPU commands were run
-on the current laptop; no Atlas connection or CUDA installation was performed.
+It does not qualify mainnet, performance or stability. The scoped native checks
+were run on Atlas as recorded in the validation receipt, with no CUDA installation
+or GPU work on the laptop.
 
 CMake uses [FindCUDAToolkit](https://cmake.org/cmake/help/latest/module/FindCUDAToolkit.html),
 invokes nvcc's supported [`--ptx` phase](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html)
@@ -166,3 +166,7 @@ hardware protections; only then a separately authorized bounded 29-bit synthetic
 run. Obtain the authoritative historical mainnet fixture independently before
 closing consensus acceptance. Binary redistribution obligations for the NVIDIA
 driver/toolchain remain a release gate; no vendor files are redistributed here.
+
+The first native validation above has now been performed: consult
+[CUDA-VALIDATION.md](CUDA-VALIDATION.md) for exact scope and the sanitizer blocker.
+Earlier host-only limitations describe those individual tests, not a native pass.

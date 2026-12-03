@@ -60,9 +60,17 @@ remains open. See [STRATUM.md](STRATUM.md).
 
 The CPU-only build, shared edge arithmetic, host orchestrator/resource manager,
 reduced emulated execution and offline CLIs are checked on the Debian/GCC host.
-The CUDA kernels, native module/stream executor and optional toolkit build remain
-uncompiled/unverified. Windows is untested. RTX 3080 12 GB is the first planned
-hardware target; no matrix entry is promoted. The roughly 6.5 GiB dense device
+The subsequent native reduced validation is recorded below. Full-size execution
+and GPU memory-safety qualification remain open; no mining-support matrix entry
+is promoted. The roughly 6.5 GiB dense device
 payload plan is arithmetic, not a measured allocation or compatibility result.
 See [CUDA.md](CUDA.md) for explicit native test controls and remaining gates.
 The authoritative historical positive-proof acceptance gate stays open.
+
+## Native reduced validation (2026-12-03)
+
+RTX 3080 12 GB / Windows 11 build 26200 / driver 621.01 / CUDA 13.5.37 /
+MSVC toolset 14.52.37025: native build and reduced 10/12-bit proof/reference,
+allocation and cancellation checks pass. Sanitizer initialization is blocked by
+WDDM debugger configuration. This is not full-size mining support; no other GPU,
+OS or driver combination is promoted. See [receipt](CUDA-VALIDATION.md).

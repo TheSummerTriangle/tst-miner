@@ -217,6 +217,25 @@ void cancellation_and_faults() {
         check(h.solver().solve(job).status == solver::Status::complete, "fresh session did not recover after failure"); h.clean();
     }
 }
+// Exercise a real kernel completion before requesting stale-job cancellation.
+class CancelAfterGeneration final : public Executor {
+public:
+    CancelAfterGeneration(std::unique_ptr<Executor> inner, std::stop_source& stop)
+        : inner_(std::move(inner)), stop_(stop) {}
+    void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
+        inner_->generate(k,b,n); stop_.request_stop();
+    }
+    void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); }
+    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); }
+    void reset_counter() override { inner_->reset_counter(); }
+    std::uint32_t counter() override { return inner_->counter(); }
+    void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); }
+    void read(std::span<algorithm::Survivor> output) override { inner_->read(output); }
+private:
+    std::unique_ptr<Executor> inner_;
+    std::stop_source& stop_;
+};
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
     if (!kernels_built()) throw Error(ErrorCode::not_built, "Native CUDA test requires a toolkit build");
@@ -242,6 +261,23 @@ void native_reduced(int ordinal) {
             check(code == 0 && solver::validate_candidate(job,c) == c29s::Error::ok, "native reduced oracle rejected proof");
         }
     }
+    auto cleanup = std::make_shared<CleanupStatus>();
+    auto driver = native_driver();
+    {
+        Session session(driver,ordinal,{1024,512ULL*1024*1024},{},cleanup);
+        auto buffer = session.allocate(1024);
+        check(buffer.size()==1024, "native bounded allocation failed");
+        rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
+    }
+    check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
+    std::stop_source stale;
+    CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
+        return std::make_unique<CancelAfterGeneration>(native_executor(w,p,errors),stale);
+    });
+    auto cancelled = cancellable.solve(solver::synthetic_job(0,18),{},stale.get_token());
+    check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
+          cancelled.statistics.edges_generated==1024 && cancelled.statistics.graphs_completed==0,
+          "native stale cancellation did not discard generated work");
     deadline.request_stop();
     std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
 }

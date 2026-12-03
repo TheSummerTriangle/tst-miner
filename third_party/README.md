@@ -110,3 +110,12 @@ All module/stream/CLI/build/test glue is original project code. NVIDIA API heade
 SDK libraries and PTX binaries are not vendored. Optional builds compile **our**
 kernels into PTX locally and use the installed Driver API. Vendor toolchain/driver
 and GPU binary distribution obligations remain a separate release review.
+
+## Windows native validation adapter
+
+The admitted official verifier files remain unmodified. On MSVC x64 only,
+`tests/oracle/msvc/sys/param.h` supplies little-endian platform constants missing
+from the SDK for upstream portable_endian.h. This original test-only shim is
+GPL-3.0-or-later, rejects other platforms, and changes no hashing/cycle logic.
+Both untouched 29-bit oracle and deliberately reduced oracle targets use it.
+Native reduced proofs and CPU reference sets agree; mainnet fixture gate stays open.
