@@ -158,13 +158,10 @@ void Buffer::reset() noexcept {
     }
     address_ = 0; bytes_ = 0; state_.reset();
 }
-std::uint64_t CudaSolver::memory_required(solver::Graph, const solver::Limits&) const {
-    throw Error(ErrorCode::kernels_unavailable, "CUDA solver memory plan is not implemented");
-}
-solver::Result CudaSolver::solve(const solver::Job&, const solver::Limits&, std::stop_token stop) const {
-    if (stop.stop_requested()) {
-        solver::Result result; result.status = solver::Status::cancelled; return result;
-    }
-    throw Error(ErrorCode::kernels_unavailable, "CUDA mining kernels are not implemented");
+void Session::with_context(const std::function<void()>& operation, std::stop_token stop) const {
+    cancelled(stop);
+    healthy(*state_);
+    Binding binding(*state_);
+    operation();
 }
 } // namespace tst::cuda

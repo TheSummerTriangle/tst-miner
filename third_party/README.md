@@ -27,8 +27,9 @@ C++20. The original test oracle retains upstream aliasing/native-endian behavior
 its hashing-blob adapter requires a little-endian test host. The production
 library and CLI do not include those helpers or depend on that adapter.
 
-No GGM, GrinPro, micropool, Node/NAN, GPU kernel, wallet, pool or generated solver
-binary has been imported. Those Phase 0 licensing gates remain unresolved.
+No GGM, GrinPro, micropool, Node/NAN, wallet, pool or generated solver
+binary has been imported. Their Phase 0 licensing gates remain unresolved.
+The later CUDA algorithm admission is recorded below.
 No system package installation was performed. A temporary portable CMake 3.31.6
 wheel from PyPI supplied the build tool on the development host; it is not a
 repository dependency or redistributed artifact.
@@ -86,3 +87,26 @@ Swap Stratum encoding/state handling and the Python mock are independently
 implemented from the protocol behavior already reviewed in Phase 0. No code from
 the license-gated micropool/public-pool/reference-miner controllers is imported.
 Their fee, wallet, network-hosting and accounting machinery remains excluded.
+
+## Phase 2A CUDA solver algorithm admission
+
+Pinned source: Tromp/cuckoo
+`558528250f981e900e9d1b1d3fd87a741a54e6e5`, already reviewed in Phase 0.
+[Root license](licenses/Tromp-LICENSE.txt) explicitly offers GPL version 2 or later
+as an alternative to FAIR MINING; we select GPL-2.0-or-later. It is compatible
+with this project's GPL-3.0-or-later additions; no fee obligation is imported.
+
+| Adapted project files | Upstream foundation and attribution | Scope |
+| --- | --- | --- |
+| `include/tst/detail/cuda_algorithm.hpp` | `src/cuckaroo/mean.cu`, `src/crypto/siphash.cuh`, `src/cuckaroo/cuckaroo.hpp`; John Tromp (2013–2020), Jiri Vadura/photon and John Tromp (2018–2020 CUDA mean) | Portable chained block arithmetic; Swap rotation/nonce/32-edge behavior from the already admitted official verifier. No assembly copied |
+| `src/cuda/kernels.cu` | `src/cuckaroo/mean.cu`, Jiri Vadura/photon and John Tromp (2018–2020) | Alternating leaf peeling adapted to exact dense degree arrays and ID-preserving compaction. No bounded bucket code or zero-edge sentinel copied |
+| `src/cuda/solver.cpp` | `src/cuckaroo/mean.cu` + `src/cuckaroo/graph.hpp`, John Tromp (2013–2020), Jiri Vadura/photon and John Tromp (2018–2020 CUDA mean) | Host stage orchestration and incremental adjacency DFS adapted with exact endpoint compression, original IDs, bounds/cancellation and CPU verification |
+
+These are documented algorithm adaptations, not unmodified upstream file copies.
+Contributor notices are retained in each adapted file, with the full selected
+license alternatives above. GGM3 was evaluated but no source is admitted: its
+Cuckarood semantics and unresolved per-file grant mapping are not carried over.
+All module/stream/CLI/build/test glue is original project code. NVIDIA API headers,
+SDK libraries and PTX binaries are not vendored. Optional builds compile **our**
+kernels into PTX locally and use the installed Driver API. Vendor toolchain/driver
+and GPU binary distribution obligations remain a separate release review.

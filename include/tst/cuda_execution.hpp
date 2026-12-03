@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 TST Miner contributors
+#pragma once
+#include "tst/cuda.hpp"
+#include "tst/detail/cuda_algorithm.hpp"
+#include <functional>
+
+namespace tst::cuda {
+struct SolverOptions {
+    int ordinal = 0;
+    unsigned trim_rounds = 64; // each round trims both partitions
+    std::uint32_t survivor_capacity = 262144;
+    std::uint32_t chunk_edges = 1u << 20; // bounded launch/stop-check interval
+    std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
+};
+struct MemoryPlan {
+    std::uint32_t edges = 0, survivor_capacity = 0;
+    std::uint64_t device_bytes = 0, host_bytes = 0;
+    std::uint64_t total_bytes() const { return device_bytes + host_bytes; }
+};
+MemoryPlan memory_plan(solver::Graph, const solver::Limits&, const SolverOptions&);
+struct Workspace { Address edges, alive, degrees, survivors, counter; };
+// All operations are synchronous, context-bound and operate only inside Workspace.
+// A CPU test executor is an emulator, never a fallback for native GPU execution.
+class Executor {
+public:
+    virtual ~Executor() = default;
+    virtual void generate(const c29s::Keys&, std::uint32_t begin, std::uint32_t count) = 0;
+    virtual void clear_degrees(std::uint32_t begin, std::uint32_t count) = 0;
+    virtual void count_degrees(unsigned side, std::uint32_t begin, std::uint32_t count) = 0;
+    virtual void filter(unsigned side, std::uint32_t begin, std::uint32_t count) = 0;
+    virtual void reset_counter() = 0;
+    virtual std::uint32_t counter() = 0;
+    virtual void compact(std::uint32_t begin, std::uint32_t count) = 0;
+    virtual void read(std::span<algorithm::Survivor>) = 0;
+};
+using ExecutorFactory = std::function<std::unique_ptr<Executor>(
+    const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>;
+std::unique_ptr<Executor> native_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
+bool kernels_built() noexcept;
+} // namespace tst::cuda

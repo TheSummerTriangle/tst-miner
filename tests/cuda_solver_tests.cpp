@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 TST Miner contributors
+#include "tst/cuda_execution.hpp"
+#include "cuda_fake_driver.hpp"
+#include "oracle.hpp"
+#include <algorithm>
+#include <iostream>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+using namespace tst;
+using namespace tst::cuda;
+using testing::FakeDriver;
+extern "C" int tst_reduced_verify10(const std::uint8_t*, std::size_t, std::uint32_t, const std::uint32_t*);
+extern "C" int tst_reduced_verify12(const std::uint8_t*, std::size_t, std::uint32_t, const std::uint32_t*);
+namespace {
+unsigned checks = 0;
+void check(bool value, const char* message) { ++checks; if (!value) throw std::runtime_error(message); }
+template<class F> void rejects(ErrorCode code, F f) {
+    try { f(); } catch (const Error& error) { check(error.code() == code, "wrong solver error"); return; }
+    throw std::runtime_error("expected solver error absent");
+}
+template<class F> void invalid(F f) {
+    try { f(); } catch (const std::invalid_argument&) { ++checks; return; }
+    throw std::runtime_error("invalid configuration accepted");
+}
+struct Trace {
+    unsigned created = 0, destroyed = 0, generated = 0;
+    std::uint32_t remaining = 0;
+    bool reverse = true, duplicate = false, bad_endpoint = false, bad_proof = false, fail_launch = false;
+    bool cleanup_error = false;
+    std::function<void(std::string_view)> hook;
+    void call(std::string_view name) { if (hook) hook(name); }
+};
+// Serial host emulator of GPU operations. Only reduced graphs; never native CUDA.
+class EmulatedExecutor final : public Executor {
+public:
+    EmulatedExecutor(const MemoryPlan& plan, std::shared_ptr<Trace> trace, std::shared_ptr<CleanupStatus> cleanup)
+        : plan_(plan), trace_(std::move(trace)), cleanup_(std::move(cleanup)),
+          edges_(plan.edges), alive_(plan.edges), degrees_(plan.edges), survivors_(plan.survivor_capacity) {
+        if (plan.edges > 4096) throw std::runtime_error("test emulator refuses large graphs");
+        ++trace_->created;
+    }
+    ~EmulatedExecutor() override {
+        ++trace_->destroyed;
+        if (trace_->cleanup_error) { cleanup_->failures.fetch_add(1); cleanup_->last_native_error.store(700); }
+    }
+    void generate(const c29s::Keys& keys, std::uint32_t begin, std::uint32_t count) override {
+        if (trace_->fail_launch) throw Error(ErrorCode::driver, "emulated launch failure", 700);
+        for (auto base = begin; base < begin+count; base += 64)
+            algorithm::generate_block({{keys[0],keys[1],keys[2],keys[3]}}, base, plan_.edges-1, edges_.data()+base);
+        std::fill_n(alive_.begin()+begin, count, 1);
+        ++trace_->generated; trace_->call("generate");
+    }
+    void clear_degrees(std::uint32_t begin, std::uint32_t count) override {
+        std::fill_n(degrees_.begin()+begin, count, 0); trace_->call("clear");
+    }
+    void count_degrees(unsigned side, std::uint32_t begin, std::uint32_t count) override {
+        for (auto e = begin; e < begin+count; ++e) if (alive_[e]) ++degrees_[algorithm::endpoint(edges_[e], side)];
+        trace_->call("count");
+    }
+    void filter(unsigned side, std::uint32_t begin, std::uint32_t count) override {
+        for (auto e = begin; e < begin+count; ++e)
+            if (alive_[e] && !algorithm::retain(degrees_[algorithm::endpoint(edges_[e], side)])) {
+                alive_[e] = 0; ++counter_;
+            }
+        trace_->call("filter");
+    }
+    void reset_counter() override { counter_ = 0; }
+    std::uint32_t counter() override { return counter_; }
+    void compact(std::uint32_t begin, std::uint32_t count) override {
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto e = trace_->reverse ? begin+count-i-1 : begin+i;
+            if (alive_[e]) {
+                const auto slot = counter_++;
+                if (slot < plan_.survivor_capacity) survivors_[slot] = {edges_[e].u, edges_[e].v, e};
+            }
+        }
+        trace_->remaining = counter_; trace_->call("compact");
+    }
+    void read(std::span<algorithm::Survivor> output) override {
+        check(output.size() <= survivors_.size(), "survivor read overflow");
+        std::copy_n(survivors_.begin(), output.size(), output.begin());
+        if (trace_->duplicate && output.size() > 1) output[1].id = output[0].id;
+        if (trace_->bad_endpoint && !output.empty()) output[0].u = plan_.edges;
+        if (trace_->bad_proof) {
+            // Keep a real reduced cycle's topology but assign unrelated original IDs.
+            check(output.size() >= 32, "missing cycle for corruption test");
+            for (std::uint32_t i = 0; i < output.size(); ++i)
+                output[i] = {i < 32 ? i/2 : i-16, i < 32 ? ((i+1)%32)/2 : i-16, i};
+        }
+        trace_->call("read");
+    }
+private:
+    MemoryPlan plan_;
+    std::shared_ptr<Trace> trace_;
+    std::shared_ptr<CleanupStatus> cleanup_;
+    std::vector<algorithm::Edge> edges_;
+    std::vector<std::uint8_t> alive_;
+    std::vector<std::uint32_t> degrees_;
+    std::vector<algorithm::Survivor> survivors_;
+    std::uint32_t counter_ = 0;
+};
+struct Harness {
+    std::shared_ptr<FakeDriver> driver = std::make_shared<FakeDriver>();
+    std::shared_ptr<Trace> trace = std::make_shared<Trace>();
+    SolverOptions options{};
+    Harness() { driver->vram = {512ULL*1024*1024, 1024ULL*1024*1024}; options.reserve_bytes = 1024; options.chunk_edges = 256; }
+    CudaSolver solver() {
+        return CudaSolver(options, driver, [trace=trace](const Workspace&, const MemoryPlan& plan, auto cleanup) {
+            return std::make_unique<EmulatedExecutor>(plan, trace, std::move(cleanup));
+        });
+    }
+    void clean() {
+        check(driver->blocks.empty() && driver->retained == driver->released && driver->current == 77 &&
+              driver->pushes == driver->pops && trace->created == trace->destroyed, "solver resource leak/context imbalance");
+    }
+};
+void generation() {
+    for (auto nonce : {0u, 0x01020304u, 0xffffffffu}) {
+        auto job = solver::synthetic_job(0, nonce);
+        const auto keys = c29s::derive_keys(job.pre_pow, nonce);
+        for (auto bits : {10u, 29u}) {
+            const auto mask = (1u << bits)-1;
+            for (auto base : {0u, 64u, mask & ~63u}) {
+                std::array<algorithm::Edge,64> edges;
+                algorithm::generate_block({{keys[0],keys[1],keys[2],keys[3]}}, base, mask, edges.data());
+                const auto reference = c29s::sipblock64(keys, base);
+                for (unsigned i = 0; i < 64; ++i) {
+                    const auto official = oracle::edge(keys, base+i);
+                    check(reference[i] == official && edges[i].u == (static_cast<std::uint32_t>(official)&mask) &&
+                          edges[i].v == (static_cast<std::uint32_t>(official>>32)&mask), "shared GPU arithmetic differs from Swap");
+                }
+            }
+        }
+    }
+    check(!algorithm::retain(0) && !algorithm::retain(1) && algorithm::retain(2) && algorithm::retain(0xffffffffu),
+          "leaf retention predicate");
+}
+void solutions() {
+    for (auto bits : {10u, 12u}) {
+        Harness h;
+        auto job = solver::synthetic_job(0, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
+        solver::Limits limits; limits.work_steps = 8'000'000;
+        auto gpu = h.solver();
+        const auto first = gpu.solve(job, limits);
+        check(first.status == solver::Status::complete && first.statistics.graphs_completed == 1 &&
+              first.statistics.edges_generated == (1u<<bits), "emulated pipeline incomplete");
+        const auto reference = solver::CpuReferenceSolver{}.solve(job, limits);
+        check(reference.status == solver::Status::complete && first.candidates == reference.candidates,
+              "trimming/recovery changed CPU reference solution set");
+        if (bits == 10) check(!first.candidates.empty(), "known reduced positive missed");
+        for (const auto& candidate : first.candidates) {
+            check(candidate.identity == job.identity && candidate.nonce == job.nonce, "stale identity/nonce");
+            const auto code = bits == 10 ? tst_reduced_verify10(job.pre_pow.data(), job.pre_pow.size(), job.nonce, candidate.edges.data())
+                : tst_reduced_verify12(job.pre_pow.data(), job.pre_pow.size(), job.nonce, candidate.edges.data());
+            check(code == 0 && solver::validate_candidate(job,candidate) == c29s::Error::ok, "reduced independent oracle rejected");
+        }
+        h.trace->reverse = false;
+        const auto repeat = gpu.solve(job, limits);
+        check(first.candidates == repeat.candidates && first.statistics.work_steps == repeat.statistics.work_steps,
+              "atomic ordering changed deterministic output");
+        check(first.statistics.trim_passes > 0 && first.statistics.elapsed_seconds > 0 &&
+              first.statistics.generation_seconds > 0 && first.statistics.trimming_seconds > 0 &&
+              first.statistics.recovery_seconds > 0 && first.statistics.workspace_peak_bytes <= gpu.memory_required(job.graph,limits),
+              "bad stage/payload counters");
+        h.clean();
+    }
+}
+void bounds() {
+    Harness h;
+    const auto job = solver::synthetic_job(0,18);
+    auto gpu = h.solver();
+    solver::Limits limit;
+    limit.memory_bytes = gpu.memory_required(job.graph,limit)-1;
+    auto r = gpu.solve(job, limit);
+    check(r.status == solver::Status::memory_limit && h.driver->initialized == 0, "host/device memory preflight initialized GPU");
+    limit = {}; limit.work_steps = 1023; r = gpu.solve(job,limit);
+    check(r.status == solver::Status::work_limit && h.driver->initialized == 0, "work preflight initialized GPU");
+    r = gpu.solve(solver::synthetic_job(0,0,{29}));
+    check(r.status == solver::Status::memory_limit && r.statistics.graphs_started == 0, "full-size preflight ran work");
+    const auto plan = memory_plan({29}, {}, {});
+    check(plan.device_bytes == 13ULL*(1u<<29)+12ULL*262144+4 && plan.total_bytes() < 8ULL*1024*1024*1024,
+          "dense mainnet plan arithmetic");
+    limit = {}; limit.work_steps = 1024; r = gpu.solve(job,limit);
+    check(r.status == solver::Status::work_limit && r.statistics.edges_generated == 1024 && !r.statistics.graphs_completed,
+          "partial generation/trim counted complete"); h.clean();
+    h.options.survivor_capacity = 1; r = h.solver().solve(job);
+    check(r.status == solver::Status::memory_limit && r.statistics.survivors > 1 && !r.statistics.graphs_completed && r.candidates.empty(),
+          "survivor overflow silently truncated"); h.clean();
+    h.options.survivor_capacity = 1024; limit = {}; limit.max_solutions = 1;
+    r = h.solver().solve(job,limit);
+    check(r.status == solver::Status::solution_limit && r.candidates.size() == 1 && !r.statistics.graphs_completed,
+          "solution cap counted complete"); h.clean();
+    auto bad = job; bad.pre_pow.resize(252); invalid([&] { gpu.solve(bad); });
+    invalid([&] { gpu.memory_required({30}, {}); });
+    h.options.chunk_edges = 65; invalid([&] { h.solver(); });
+    h.options.chunk_edges = 256; h.options.trim_rounds = 0; invalid([&] { h.solver(); });
+}
+void cancellation_and_faults() {
+    const auto job = solver::synthetic_job(0,18);
+    for (const auto* stage : {"before", "generate", "count", "filter", "compact", "read"}) {
+        Harness h; std::stop_source stop;
+        if (std::string_view(stage) == "before") stop.request_stop();
+        h.trace->hook = [&](auto name) { if (name == stage) stop.request_stop(); };
+        const auto r = h.solver().solve(job, {}, stop.get_token());
+        check(r.status == solver::Status::cancelled && r.candidates.empty() && !r.statistics.graphs_completed,
+              "cancel/stale job produced candidates/completion"); h.clean();
+    }
+    for (unsigned mode = 0; mode < 5; ++mode) {
+        Harness h;
+        h.trace->fail_launch = mode == 0; h.trace->duplicate = mode == 1;
+        h.trace->bad_endpoint = mode == 2; h.trace->cleanup_error = mode == 3; h.trace->bad_proof = mode == 4;
+        rejects(ErrorCode::driver, [&] { h.solver().solve(job); }); h.clean();
+        h.trace->fail_launch = h.trace->duplicate = h.trace->bad_endpoint = h.trace->cleanup_error = h.trace->bad_proof = false;
+        check(h.solver().solve(job).status == solver::Status::complete, "fresh session did not recover after failure"); h.clean();
+    }
+}
+// Opt-in native reduced test only. Never registered with CTest, never full-size.
+void native_reduced(int ordinal) {
+    if (!kernels_built()) throw Error(ErrorCode::not_built, "Native CUDA test requires a toolkit build");
+    std::stop_source stop;
+    std::jthread deadline([&](std::stop_token token) {
+        std::mutex mutex; std::condition_variable_any condition; std::unique_lock lock(mutex);
+        condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
+        if (!token.stop_requested()) stop.request_stop();
+    });
+    SolverOptions options; options.ordinal = ordinal;
+    CudaSolver gpu(options);
+    for (auto bits : {10u, 12u}) {
+        auto job = solver::synthetic_job(0, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
+        solver::Limits limits; limits.work_steps = 8'000'000;
+        const auto result = gpu.solve(job, limits, stop.get_token());
+        const auto reference = solver::CpuReferenceSolver{}.solve(job, limits);
+        check(result.status == solver::Status::complete && result.statistics.graphs_completed == 1 &&
+              result.candidates == reference.candidates, "native reduced result differs from CPU reference");
+        if (bits == 10) check(!result.candidates.empty(), "native reduced known positive missed");
+        for (const auto& c : result.candidates) {
+            const auto code = bits == 10 ? tst_reduced_verify10(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data())
+                : tst_reduced_verify12(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data());
+            check(code == 0 && solver::validate_candidate(job,c) == c29s::Error::ok, "native reduced oracle rejected proof");
+        }
+    }
+    deadline.request_stop();
+    std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
+}
+}
+int main(int argc, char** argv) {
+    try {
+        if (argc != 1) {
+            if ((argc != 3 && argc != 5) || std::string_view(argv[1]) != "--native" || std::string_view(argv[2]) != "--run" ||
+                (argc == 5 && std::string_view(argv[3]) != "--device")) {
+                std::cerr << "Usage: no arguments for CPU tests; --native --run [--device N] for opt-in GPU test\n"; return 2;
+            }
+            const auto ordinal = argc == 5 ? c29s::parse_u32(argv[4]) : 0;
+            if (ordinal > 0x7fffffffu) throw std::invalid_argument("device ordinal too large");
+            native_reduced(static_cast<int>(ordinal)); return 0;
+        }
+        generation(); solutions(); bounds(); cancellation_and_faults();
+        std::cout << checks << " CUDA solver CPU/emulation assertions passed; no native CUDA/mainnet validation\n";
+        return 0;
+    } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
+}

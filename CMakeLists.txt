@@ -52,15 +52,36 @@ endif()
 add_executable(tst-session src/cli/session.cpp)
 target_link_libraries(tst-session PRIVATE tst_stratum)
 
-# Host-only Driver API integration: no CUDA language, nvcc invocation or kernels.
+# CUDA remains optional. Kernels compile to embedded PTX; host uses only Driver API.
 # OFF leaves the complete CPU build and fake-driver tests independent of CUDA.
-option(TST_ENABLE_CUDA "Build NVIDIA CUDA Driver API adapter (requires installed toolkit)" OFF)
-add_library(tst_cuda STATIC src/cuda/backend.cpp src/cuda/native.cpp)
+option(TST_ENABLE_CUDA "Build NVIDIA CUDA solver (requires installed toolkit/nvcc)" OFF)
+add_library(tst_cuda STATIC src/cuda/backend.cpp src/cuda/native.cpp src/cuda/solver.cpp)
 target_compile_features(tst_cuda PUBLIC cxx_std_20)
 set_target_properties(tst_cuda PROPERTIES CXX_EXTENSIONS NO)
 target_link_libraries(tst_cuda PUBLIC tst_solver)
 if(TST_ENABLE_CUDA)
     find_package(CUDAToolkit REQUIRED)
+    if(NOT CUDAToolkit_NVCC_EXECUTABLE)
+        message(FATAL_ERROR "TST_ENABLE_CUDA requires an existing nvcc compiler")
+    endif()
+    set(TST_CUDA_ARCHITECTURE "86" CACHE STRING "PTX compute target; 86 initially targets RTX 3080")
+    if(NOT TST_CUDA_ARCHITECTURE MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "TST_CUDA_ARCHITECTURE must be a single numeric compute target")
+    endif()
+    set(ptx_dir "${CMAKE_CURRENT_BINARY_DIR}/cuda-generated/compute_${TST_CUDA_ARCHITECTURE}")
+    file(MAKE_DIRECTORY "${ptx_dir}")
+    add_custom_command(OUTPUT "${ptx_dir}/tst_cuda_ptx.hpp"
+        COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --ptx --std=c++17
+            "--gpu-architecture=compute_${TST_CUDA_ARCHITECTURE}"
+            "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/cuda/kernels.cu" -o "${ptx_dir}/tst_cuda.ptx"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ptx_dir}/tst_cuda.ptx"
+            "-DOUTPUT=${ptx_dir}/tst_cuda_ptx.hpp" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedPtx.cmake"
+        DEPENDS src/cuda/kernels.cu include/tst/detail/cuda_algorithm.hpp cmake/EmbedPtx.cmake
+        BYPRODUCTS "${ptx_dir}/tst_cuda.ptx" VERBATIM)
+    target_sources(tst_cuda PRIVATE src/cuda/executor.cpp "${ptx_dir}/tst_cuda_ptx.hpp")
+    target_include_directories(tst_cuda PRIVATE "${ptx_dir}")
+    target_compile_definitions(tst_cuda PRIVATE TST_CUDA_PTX_ARCH=${TST_CUDA_ARCHITECTURE})
     target_link_libraries(tst_cuda PRIVATE CUDA::cuda_driver)
     target_compile_definitions(tst_cuda PRIVATE TST_HAS_CUDA=1)
 endif()
@@ -69,6 +90,8 @@ if(MSVC)
 else()
     target_compile_options(tst_cuda PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
 endif()
+add_executable(tst-cuda-solve src/cli/cuda_solve.cpp)
+target_link_libraries(tst-cuda-solve PRIVATE tst_cuda Threads::Threads)
 add_executable(tst-cuda-info src/cli/cuda_info.cpp)
 target_link_libraries(tst-cuda-info PRIVATE tst_cuda)
 
@@ -122,6 +145,15 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_solver_cli.py $<TARGET_FILE:tst-solve>)
     set_tests_properties(solver-offline-cli PROPERTIES TIMEOUT 30)
 
+    add_test(NAME cuda-ptx-embedding COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cuda_build.py "${CMAKE_COMMAND}"
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedPtx.cmake)
+    set_tests_properties(cuda-ptx-embedding PROPERTIES TIMEOUT 10)
+    add_executable(tst-cuda-solver-tests tests/cuda_solver_tests.cpp)
+    target_include_directories(tst-cuda-solver-tests PRIVATE tests/oracle)
+    target_link_libraries(tst-cuda-solver-tests PRIVATE tst_cuda swap_oracle swap_reduced_10 swap_reduced_12 Threads::Threads)
+    add_test(NAME cuda-solver-host COMMAND tst-cuda-solver-tests)
+    set_tests_properties(cuda-solver-host PROPERTIES TIMEOUT 30)
     add_executable(tst-cuda-tests tests/cuda_tests.cpp)
     target_link_libraries(tst-cuda-tests PRIVATE tst_cuda)
     add_test(NAME cuda-backend-interface COMMAND tst-cuda-tests)
@@ -132,6 +164,9 @@ if(BUILD_TESTING)
         add_test(NAME cuda-disabled-cli COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cuda_cli.py $<TARGET_FILE:tst-cuda-info>)
         set_tests_properties(cuda-disabled-cli PROPERTIES TIMEOUT 10)
+        add_test(NAME cuda-solver-cli COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cuda_solver_cli.py $<TARGET_FILE:tst-cuda-solve>)
+        set_tests_properties(cuda-solver-cli PROPERTIES TIMEOUT 10)
     endif()
 
     add_executable(tst-stratum-tests tests/stratum_tests.cpp)

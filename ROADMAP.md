@@ -10,7 +10,7 @@ speed; every release remains free with zero developer fees.
 | Phase 1 — correctness foundation | CMake/C++20 CPU-only library and CLI verifier; deterministic public positive/negative fixtures; exact Cuckaroo29s hashing, target and nonce semantics; bounded mock pool and node replay | Phase 1A verifier implemented; positive-fixture acceptance blocked; protocol replay deferred |
 | Phase 1B — CPU reference | Single-thread deterministic CPU solver; safe reduced offline harness, measurements and explicit incomplete-search status | Implemented on separate branch; mainnet acceptance remains blocked |
 | Phase 1C — offline protocol lifecycle | Native Swap protocol client, bounded loopback runner, deterministic mock pool and solver/session tests | Implemented on separate branch; mainnet acceptance remains blocked |
-| Phase 2A — CUDA preparation | Optional Driver API build, detection, bounded resources, cancellable Solver skeleton and GPU-free tests; no kernels | Implemented on separate branch; toolkit/hardware validation and mainnet gate open |
+| Phase 2A — CUDA solver | Optional CUDA generation/trimming, bounded CPU cycle recovery, CPU verification and deterministic reduced harness | Source implemented on separate branch; CPU/emulation tested, native/toolkit/hardware and mainnet gates open |
 | Phase 2 — minimal headless miner | Audited reference solver integration, CUDA Ampere and OpenCL Vega paths; explicit start; CPU verification of all proofs; one GPU per run; memory/error/cancellation handling; public-pool dialect tests | Planned |
 | Phase 3 — local autonomy | Official local node manager; direct solo mining; modernized micropool service if licensing permits; one receiving address, loopback defaults, optional authenticated LAN workers; no custodial payouts | Planned |
 | Phase 4 — measured efficiency and scale | Reproducible comparison runs; safe kernel autotuning; three profiles; telemetry; multiple and mixed GPUs; Vega 64/Polaris and further architecture validation | Planned |
@@ -43,13 +43,14 @@ or mainnet acceptance follows. The existing daemon is outside this assignment.
 
 ## Phase 2A result
 
-[CUDA host preparation](docs/CUDA.md) adds an optional Driver API adapter, device
-capabilities, explicit VRAM queries and bounded RAII allocations. An injectable
-driver exercises lifecycle/cancellation/errors without hardware. The Solver
-skeleton explicitly refuses execution and a memory estimate until kernels exist.
-No toolkit installation, hardware validation, mining or mainnet merge follows.
-The separately managed fixture acquisition is suspended pending migration;
-its data is preserved and the mainnet gate remains open.
+[CUDA solver source](docs/CUDA.md), based on preparation `129746a`, implements
+Tromp-derived Cuckaroo generation/leaf peeling, exact bounded survivor handling,
+CPU cycle discovery/recovery and independent proof verification. CPU/emulated
+checks use reduced jobs and the admitted Swap oracles; no native compilation,
+GPU execution or performance claim follows. Next gate: authorized Atlas toolkit
+build and reduced offline differential/sanitizer checks before any full-size run.
+Fixture acquisition remains suspended pending migration; its files are preserved
+and the authoritative mainnet proof gate remains open. No main merge.
 
 ## Correctness milestone scope
 

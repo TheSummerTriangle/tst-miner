@@ -243,7 +243,7 @@ pinned and licensed in [third_party/README.md](../third_party/README.md). Simula
 jobs carry explicit reduced-only extensions; no live public-pool validation or
 mainnet fixture acceptance is inferred from the offline lifecycle tests.
 
-## Phase 2A implementation boundary
+## Phase 2A preparation boundary (129746a)
 
 CUDA host discovery/resource management is original project code using the
 published NVIDIA Driver API; no Tromp/Swap miner GPU source, vendor header,
@@ -253,3 +253,21 @@ CMake target. This is a dependency choice, not clearance to redistribute NVIDIA
 components or GPU binaries; the vendor toolchain/driver distribution question
 above remains open. See [CUDA.md](CUDA.md) for API references and validation limits.
 The Phase 0 CUDA-first direction is reused without repeating solver research.
+
+## Phase 2A CUDA solver admission
+
+The selected foundation is pinned Tromp Cuckaroo `mean.cu` (chained block
+seeding, alternating leaf peeling and recovery) plus `graph.hpp` (incremental
+cycle DFS), not GGM3. The implementation is a dense algorithm adaptation with
+exact degrees/IDs, bounded allocations and independent CPU verification; it does
+not copy optimized bucket/assembly kernels or import GPU binaries. The explicit
+GPL-2.0-or-later alternative and contributor notices are recorded per adapted
+file in [third_party/README.md](../third_party/README.md).
+
+The relevant GGM3 `src/Cudacka/kernel.cu` was evaluated against those algorithms:
+it uses Cuckarood rotation 25, directed/partition rules and 42 recovery slots,
+where Swap requires rotation 21, its undirected Cuckaroo graph and 32 edges.
+Its file-specific FAIR MINING mapping is still not cleared; none is imported.
+Proven upstream algorithm structure does not validate this adaptation's GPU code.
+Native CUDA compilation and reduced offline differential checks are the next gate;
+the separate mainnet fixture gate remains open. See [CUDA.md](CUDA.md).

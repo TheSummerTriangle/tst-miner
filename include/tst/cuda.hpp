@@ -4,6 +4,7 @@
 #include "tst/solver.hpp"
 #include <atomic>
 #include <memory>
+#include <functional>
 #include <stdexcept>
 #include <string>
 
@@ -92,13 +93,27 @@ public:
     MemoryInfo memory(std::stop_token = {}) const;
     Buffer allocate(std::uint64_t bytes, std::stop_token = {}) const;
     std::shared_ptr<CleanupStatus> cleanup_status() const noexcept;
+    void with_context(const std::function<void()>&, std::stop_token = {}) const;
 private:
     std::shared_ptr<detail::State> state_;
 };
+// Execution configuration and test injection are defined in cuda_execution.hpp.
+struct SolverOptions;
+class Executor;
+struct Workspace;
+struct MemoryPlan;
 class CudaSolver final : public solver::Solver {
 public:
-    std::string_view name() const noexcept override { return "cuda-preparation-only"; }
+    CudaSolver();
+    explicit CudaSolver(const SolverOptions&);
+    CudaSolver(const SolverOptions&, std::shared_ptr<Driver>,
+        std::function<std::unique_ptr<Executor>(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>);
+    ~CudaSolver();
+    std::string_view name() const noexcept override { return "cuda-dense-cuckaroo29s"; }
     std::uint64_t memory_required(solver::Graph, const solver::Limits&) const override;
     solver::Result solve(const solver::Job&, const solver::Limits& = {}, std::stop_token = {}) const override;
+private:
+    struct Configuration;
+    std::shared_ptr<const Configuration> configuration_;
 };
 } // namespace tst::cuda

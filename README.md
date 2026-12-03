@@ -7,14 +7,15 @@ open-source Swap miner we can build and validate. TST Miner is completely free,
 with **permanently zero developer fees**. There will be no fee mining, mandatory
 accounts, telemetry, advertisements or required proprietary services.
 
-**Status: Phase 2A CUDA host integration and resource skeleton implemented.**
+**Status: Phase 2A CUDA solver source implemented; native compilation/hardware validation pending.**
 Phase 1A positive-mainnet-proof acceptance remains blocked.
 The offline library and CLI build on Debian/GCC. Component/differential tests
 pass, but no authoritative full-size positive proof fixture has been established.
 **Consensus compatibility is not yet declared.** The new solver runs bounded,
 reduced synthetic jobs only in offline CLIs, including a bounded loopback mock-pool
-session. The optional CUDA adapter provides discovery and bounded resource management,
-with no mining kernels. There is no live miner, pool service or GUI. No GPU
+session. The optional CUDA source adds edge generation, exact trimming and bounded
+CPU cycle recovery/verification. Only its CPU/emulated path has been tested; no
+native GPU result is verified. There is no live miner, pool service or GUI. No GPU
 support or mainnet performance result is verified by TST Miner.
 This project is independent of Vega.cpp and Vega Control Center.
 
@@ -60,7 +61,7 @@ compatibility claim.
 - [Compatibility](docs/COMPATIBILITY.md): targets versus verified support.
 - [CPU solver](docs/CPU-SOLVER.md): reduced offline jobs, backend interface and measurements.
 - [Stratum client](docs/STRATUM.md): offline protocol lifecycle and localhost mock.
-- [CUDA preparation](docs/CUDA.md): optional build, discovery, resource interfaces and fake-driver tests.
+- [CUDA preparation](docs/CUDA.md): optional solver, resource bounds and CPU/native validation controls.
 - [Agent guidance](AGENTS.md): scope and development rules.
 
 ## Repository layout
@@ -136,5 +137,8 @@ their own licenses. No research-only code is incorporated by this foundation.
 The default build is independent of CUDA and GPUs. `tst-cuda-info --help` does
 not initialize a driver; `--list` reports a disabled backend unless built with
 `-DTST_ENABLE_CUDA=ON` against an existing toolkit. The optional Driver API
-adapter has no kernels or mining path. See [CUDA.md](docs/CUDA.md) for explicit
-memory-query controls, fake-driver tests and remaining toolkit/hardware gates.
+solver compiles project kernels to PTX and uses the Driver API; CUDA remains
+optional. `tst-cuda-solve --plan` only calculates payload bounds. Offline GPU work
+requires explicit `--run`; default execution is reduced and full-size execution
+needs another explicit flag and larger budgets. See [CUDA.md](docs/CUDA.md) for
+CPU/emulated checks, opt-in Atlas tests and remaining qualification gates.

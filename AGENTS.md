@@ -60,39 +60,55 @@
 
 ## Current checkpoint
 
-Phase 2A CUDA preparation is implemented on `phase2a/cuda-prep`, based on
-Phase 1C `9cafdaa`, in the isolated `~/TST-Miner-phase2a` worktree. No main merge.
-Separate Phase 1A/B/C worktrees and existing local files are preserved.
+CUDA solver source is implemented on `phase2a/cuda-solver`, based on accepted
+CUDA preparation `129746a`, in isolated `~/TST-Miner-cuda-solver`. No main merge;
+separate earlier worktrees and local files are preserved.
 
-`tst_cuda` provides optional CMake Driver API integration (default OFF), NVIDIA
-identity/capability queries, explicit VRAM queries, bounded RAII allocations,
-context retain/release and push/pop, cancellation and typed errors. An injectable
-Driver makes resource behavior testable without CUDA. `CudaSolver` implements the
-unchanged Solver interface but throws `kernels_unavailable` for execution and
-memory planning; pre-cancelled calls return cancelled with no work. No kernels,
-GPU workloads, toolkit installation, Atlas access or Vega changes occurred.
-`tst-cuda-info` queries nothing on startup/help; `--list` is explicit, and
-`--memory` separately opts into context creation. No allocation/mining CLI exists.
-See `docs/CUDA.md` for contracts and remaining qualification gates.
+Foundation: pinned Tromp Cuckaroo mean/graph algorithms, GPL-2.0-or-later option
+selected with attribution and per-file admission in `third_party/README.md`.
+GGM3 was evaluated but not imported (Cuckarood semantics and unresolved file grant).
+Implementation: optional nvcc→embedded PTX→Driver API generation/leaf peeling/
+compaction, bounded deterministic CPU cycle recovery and CPU verification. Exact
+original IDs and 32-edge Swap rules are retained. No optimized bucket kernels,
+fee controllers or vendor binaries imported. Native CUDA source is uncompiled
+and GPU execution is unverified; do not describe it as tested GPU functionality.
 
-Essential validation: low-priority, one-job Debian/GCC Debug build passed without
-warnings. All three CUDA-related CTest checks pass: 73 fake-driver interface
-assertions, 8 disabled CLI assertions and the help check. An explicit CUDA-ON
-configuration failed clearly because the toolkit is absent, as intended. Native
-adapter compilation against an SDK, real driver/hardware operation and Windows
-remain untested. Prior Phase 1A/B/C receipts (1059 + 171 assertions) are retained;
-unchanged parent tests were not rerun. No GPU support/performance is claimed.
-The authoritative positive-fixture CTest and its failure gate are unchanged.
+`CudaSolver` implements the existing interface; `cuda_execution.hpp` exposes
+configuration, memory planning and executor injection. Host/device payload,
+logical work, survivor slots and cooperative stop/deadline are bounded. Stale
+cancellation clears candidates; caller identity checks still guard return races.
+Driver/module/stream/buffer failures unwind resources; cleanup faults invalidate
+results. Stage wall times and completed-graph throughput are explicit.
 
-Owner suspended blockchain synchronization pending migration to a new laptop.
-The separately managed Swap daemon/supervisor was stopped and boot startup is
-disabled; automatic capture and resource monitoring lived in that supervisor and
-are stopped too. Data, binaries, configuration and captures remain in place with
-a local suspension note. Do not resume, monitor or reconfigure them without a new
-scoped instruction. The historical authoritative mainnet proof gate remains open.
-No live mining; public pool hosting and additional infrastructure are deferred.
+Essential validation: complete default CPU-only Debug build on Debian/GCC passed
+without warnings, with one low-priority build worker. Eight focused CTest checks
+passed (1586 assertions plus help): CPU solver 227 + CLI 20, shared GPU arithmetic/
+serial execution host suite 1228, resource interface 73, disabled info CLI 8,
+offline CUDA CLI 27 and PTX embedding 3. Reduced 10/12-bit candidates match the
+CPU reference and modified reduced Swap oracles; sampled block outputs also match
+the unchanged official 29-bit edge oracle. These are NOT positive mainnet proof
+validation or native CUDA compilation. CUDA-ON configure correctly fails because
+no toolkit exists here. No SDK installed, Atlas access or GPU work performed.
+Unchanged consensus/protocol receipts are retained; no redundant audit/run.
 
-Stop after committing/pushing this branch. Next hardware step, only when separately
-authorized: toolkit build, read-only RTX 3080 12 GB discovery, then a tiny bounded
-resource lifecycle check. CUDA kernels/OpenCL development need their own tightly
-scoped assignment; no unaccepted consensus-dependent work is merged into main.
+Safe controls: help/startup is inert; `tst-cuda-solve --plan` uses no driver.
+Synthetic work needs `--run`; 29-bit work additionally needs `--allow-full-size`
+and explicit larger memory/work budgets. Default budgets refuse full-size before
+GPU initialization. The 6.5 GiB device payload plan is calculated, not measured.
+`tst-cuda-solver-tests --native --run [--device N]` is a separately opt-in reduced
+GPU differential test with a cooperative 30-second deadline, never in CTest.
+Read `docs/CUDA.md` before future native compilation/testing. Use existing thermal
+protections and an external watchdog for authorized GPU runs; cooperative tokens
+cannot preempt synchronous driver calls or a hardware hang.
+
+The Swap daemon/supervisor and its automatic capture/monitoring remain suspended
+pending laptop migration. Boot startup is disabled; blockchain data, binaries,
+config and captures are preserved. Do not restart/query/modify them. The
+historical authoritative mainnet fixture CTest/gate remains open and unchanged.
+No live mining, public-pool connection/hosting, GUI or Vega work occurred.
+
+Stop after committing/pushing this branch. Next scoped task: Atlas native toolkit
+build, reduced differential + Compute Sanitizer/cancellation/resource checks;
+only after those pass consider a separately authorized bounded 29-bit synthetic
+run. Windows, GPU memory/performance/stability and mainnet consensus remain
+unqualified. Do not merge unaccepted consensus-dependent work into main.

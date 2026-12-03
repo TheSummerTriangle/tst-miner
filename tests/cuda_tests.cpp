@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 TST Miner contributors
 #include "tst/cuda.hpp"
+#include "cuda_fake_driver.hpp"
 #include <functional>
 #include <iostream>
 #include <map>
 #include <utility>
 
 using namespace tst::cuda;
+using tst::cuda::testing::FakeDriver;
 namespace {
 unsigned checks = 0;
 void check(bool value, const char* message) {
@@ -18,65 +20,6 @@ template<class F> void rejects(ErrorCode code, F operation) {
     }
     throw std::runtime_error("expected CUDA failure missing");
 }
-// Values describe an invented test device, not a hardware compatibility receipt.
-class FakeDriver final : public Driver {
-public:
-    int count = 2, initialized = 0, retained = 0, released = 0, pushes = 0, pops = 0;
-    int queries = 0, allocations = 0, frees = 0;
-    int free_error = 0, pop_error = 0, release_error = 0;
-    bool init_error = false, retain_error = false, push_error = false, memory_error = false, alloc_error = false;
-    bool null_alloc = false, null_context = false;
-    Context current = 77;
-    MemoryInfo vram{1024, 2048};
-    std::vector<Context> stack;
-    std::map<Address, std::uint64_t> blocks;
-    std::function<void()> on_retain, on_allocate, on_query;
-    Address next = 1000;
-    void initialize() override {
-        ++initialized;
-        if (init_error) throw Error(ErrorCode::driver, "test driver unavailable", 999);
-    }
-    int device_count() override { return count; }
-    DeviceInfo device_info(int ordinal) override {
-        if (ordinal < 0 || ordinal >= count) throw Error(ErrorCode::invalid_device, "test invalid device");
-        return {ordinal, "synthetic-device", "synthetic-pci-id", 8, 6, 4, 32, 1024, vram.total_bytes};
-    }
-    Context retain_primary(int) override {
-        if (retain_error) throw Error(ErrorCode::driver, "test context failure", 123);
-        if (null_context) return 0;
-        ++retained; if (on_retain) on_retain(); return 99;
-    }
-    int release_primary(int) noexcept override { ++released; return release_error; }
-    void push_context(Context context) override {
-        if (push_error) throw Error(ErrorCode::driver, "test context push failure", 201);
-        ++pushes; stack.push_back(current); current = context;
-    }
-    int pop_context() noexcept override {
-        ++pops;
-        if (stack.empty()) return 201;
-        current = stack.back(); stack.pop_back(); return pop_error;
-    }
-    MemoryInfo memory_info() override {
-        ++queries;
-        if (memory_error) throw Error(ErrorCode::driver, "test memory query failure", 201);
-        if (on_query) on_query(); return vram;
-    }
-    Address allocate(std::uint64_t bytes) override {
-        ++allocations;
-        if (alloc_error) throw Error(ErrorCode::memory_limit, "test allocation race", 2);
-        if (null_alloc) return 0;
-        const auto address = next++;
-        blocks.emplace(address, bytes); vram.free_bytes -= bytes;
-        if (on_allocate) on_allocate(); return address;
-    }
-    int free(Address address) noexcept override {
-        ++frees;
-        if (free_error) return free_error;
-        const auto found = blocks.find(address);
-        if (found == blocks.end()) return 1;
-        vram.free_bytes += found->second; blocks.erase(found); return 0;
-    }
-};
 void detection() {
     FakeDriver fake;
     const auto devices = detect(fake);
@@ -229,11 +172,11 @@ void failures_and_cancellation() {
 void skeleton() {
     CudaSolver concrete;
     tst::solver::Solver& solver = concrete;
-    check(solver.name() == "cuda-preparation-only", "solver interface identity");
-    rejects(ErrorCode::kernels_unavailable, [&] { solver.memory_required({29}, {}); });
-    rejects(ErrorCode::kernels_unavailable, [&] { solver.memory_required({10}, {}); });
+    check(solver.name() == "cuda-dense-cuckaroo29s", "solver interface identity");
+    check(solver.memory_required({29}, {}) > 6ULL*1024*1024*1024, "full-size plan understated");
+    check(solver.memory_required({10}, {}) < 8*1024*1024, "reduced plan exceeds default budget");
     const auto job = tst::solver::synthetic_job(1, 2);
-    rejects(ErrorCode::kernels_unavailable, [&] { solver.solve(job); });
+    if (!native_built()) rejects(ErrorCode::not_built, [&] { solver.solve(job); });
     std::stop_source stop; stop.request_stop();
     const auto result = solver.solve(job, {}, stop.get_token());
     check(result.status == tst::solver::Status::cancelled && result.candidates.empty() &&

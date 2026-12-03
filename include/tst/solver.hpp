@@ -41,6 +41,10 @@ struct Statistics {
     std::uint64_t work_steps = 0;
     std::uint64_t workspace_peak_bytes = 0; // accounted payload, not RSS
     double elapsed_seconds = 0;
+    // CUDA stage wall times include synchronization; payload excludes driver/JIT overhead.
+    double generation_seconds = 0, trimming_seconds = 0, recovery_seconds = 0;
+    std::uint64_t device_payload_bytes = 0, host_payload_bytes = 0;
+    std::uint64_t survivors = 0, trim_passes = 0;
 };
 struct Result {
     Status status = Status::complete;

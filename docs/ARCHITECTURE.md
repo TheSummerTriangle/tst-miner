@@ -191,13 +191,16 @@ modernization, node downloads and performance tuning remain later scoped tasks.
 
 ## Phase 2A CUDA boundary
 
-The [CUDA preparation interface](CUDA.md) implements the host side of the proposed
-CUDA boundary. `tst_cuda` is an independent library over `tst_solver`; neither the
-CPU verifier nor Stratum depends on CUDA. A disabled adapter remains the default.
-A toolkit build uses the Driver API with retained primary contexts and scoped
-context push/pop, avoiding CUDA runtime bundling. RAII buffers, allocation budgets,
-stop tokens and observable cleanup errors are testable through an injected driver.
-The existing `Solver` contract is unchanged; CUDA execution and memory planning
-explicitly throw `kernels_unavailable`. No graph starts and no candidate is emitted.
-Native toolkit and hardware qualification are pending; no architecture is enabled
-based on its reported compute capability alone.
+The [CUDA solver](CUDA.md) is an independent `tst_cuda` library over `tst_solver`.
+CPU verification/Stratum have no CUDA dependency. An optional nvcc PTX build feeds
+the Driver API module/stream executor; vendor runtime bundling is not required.
+The host orchestrator owns bounded buffers, checks work/stop limits between
+launches and recovers cycles from exact survivor IDs. Its injectable executor
+lets CPU tests exercise the real orchestration and recovery without claiming GPU
+validation. Dense counters replace the proven Tromp algorithm's optimized buckets
+for this first correctness-focused adaptation. All candidates pass the shared CPU
+verifier; identity/nonce and caller stale checks are preserved. Statistics adds
+stage wall times and payload counters; Job/Candidate/Limits/Solver usage stays
+unchanged. Public/network submission paths are not expanded by this backend.
+Native compilation, GPU atomics/scheduling, memory use, correctness and stability
+remain to be validated on the initial RTX 3080 12 GB target.

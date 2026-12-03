@@ -1,137 +1,168 @@
-# CUDA preparation (Phase 2A)
+# CUDA Cuckaroo29s solver (Phase 2A)
 
-This branch provides host integration and a resource boundary, **no mining
-kernels**. It does not establish NVIDIA support or change the outstanding
-historical mainnet proof gate. RTX 3080 12 GB is the first planned hardware
-validation target, not a verified device. No GPU performance or solver VRAM
-requirement has been measured.
+Source implements a complete GPU-generation/trimming → CPU-discovery/recovery →
+CPU-verification pipeline. **Native CUDA source is uncompiled and hardware
+execution is unverified.** Only CPU builds, shared arithmetic and serial emulation
+are tested here. RTX 3080 12 GB is the first validation target. No GPU compatibility,
+performance or mainnet consensus acceptance is declared. The authoritative
+historical mainnet positive-proof gate stays open; the separate node remains
+suspended with its migration files preserved.
 
-## Build and discovery
+## Foundation and exact Swap rules
 
-The default build uses no CUDA headers, libraries, driver or GPU. It builds the
-`Solver` skeleton, resource manager, disabled native adapter, CLI and fake-driver
-tests. It does not download anything or initialize CUDA during configuration,
-build or tests.
+The pinned Tromp Cuckaroo [`mean.cu`](https://github.com/tromp/cuckoo/blob/558528250f981e900e9d1b1d3fd87a741a54e6e5/src/cuckaroo/mean.cu)
+provides the proven algorithmic foundation: chained block generation, alternating
+partition leaf peeling, survivor cycle discovery and original-edge recovery.
+Its `graph.hpp` incremental adjacency/DFS is adapted for bounded host recovery.
+We select the explicit GPL-2.0-or-later alternative and retain attribution;
+see [dependency admission](../third_party/README.md).
+
+GGM3's pinned `src/Cudacka/kernel.cu` was evaluated, not imported: it targets
+Cuckarood, uses a 25-bit SipHash rotation where Swap uses 21, has direction-specific
+node rules and 42-edge recovery. Its per-file FAIR MINING provenance remains
+unresolved for import. Replacing its proof length would not produce a Swap solver.
+
+This first adaptation intentionally omits Tromp's optimized bounded buckets,
+compressed-node hashes, assembly and recovery rehash kernel. Instead it stores
+exact dense endpoints and byte liveness, uses exact 32-bit degree counters and
+retains original edge IDs through compaction. No edge is discarded to fit a
+bucket and endpoint zero/edge ID zero are ordinary values. Overflow is explicit.
+This prioritizes correctness over throughput; upstream speed/memory claims do
+not transfer to this code.
+
+`detail/cuda_algorithm.hpp` is compiled as ordinary C++ in host tests and as
+host/device C++ by nvcc. Keys come from the existing CPU verifier: BLAKE2b-256 of
+`pre_pow || nonce_u32_BE`, loaded as four LE uint64 words. Each GPU thread chains
+all 64 SipHash-2-4 inputs, XORs output 63 into outputs 0..62 and preserves output
+63 itself. Each endpoint uses the appropriate low/high 32-bit word masked to the
+graph bit size. Actual Swap uses 29 bits and 32-edge simple cycles; reduced graphs
+retain 32-cycle structure but **are not mainnet proofs**.
+
+A trim pass counts live edges at one partition, removes only degree-0/1 leaves,
+then proceeds to the opposite partition. Neither operation can remove an edge
+on a simple cycle. Degrees are not mutated during filtering. Separate ordered
+launches prevent cross-phase races. The configured round cap need not reach the
+2-core: remaining leaves affect search cost, not correctness, if all survivors fit.
+GPU compaction retains `{u,v,original_edge_id}` with checked capacity. The host
+sorts by original ID, compresses exact endpoints with separate bipartite labels,
+finds length-32 simple cycles, sorts original IDs and independently checks each
+candidate with `solver::validate_candidate`. At 29 bits it also runs `c29s::verify`
+at difficulty 1. Job-specific pool/network difficulty still belongs to the caller;
+the existing `Job` has no difficulty field. No proof is submitted by this solver.
+
+## Build and offline controls
+
+CPU-only default; no SDK/driver downloads or initialization during build/tests:
 
 ```sh
-cmake -S . -B build -DTST_ENABLE_CUDA=OFF -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --parallel 1 --target tst-cuda-tests tst-cuda-info
-ctest --test-dir build -R '^cuda-' --output-on-failure
-```
-
-On a separately authorized validation machine with an existing NVIDIA toolkit:
-
-```sh
-cmake -S . -B build -DTST_ENABLE_CUDA=ON -DCUDAToolkit_ROOT=/path/to/toolkit
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DTST_ENABLE_CUDA=OFF
 cmake --build build --parallel 1
-./build/tst-cuda-info --list
-# Optional context creation, only to obtain a free-VRAM snapshot:
-./build/tst-cuda-info --list --memory
+ctest --test-dir build -R '^(cuda-|solver-reference|solver-offline-cli)' --output-on-failure
+./build/tst-cuda-solve --plan --edge-bits 29
 ```
 
-These are future instructions; the toolkit build and these hardware queries were
-not executed on the development laptop. `--help` or no arguments queries nothing.
-The CLI has no allocation or mining command. A disabled build reports `not-built`
-for `--list`; it never silently substitutes a simulated device.
+Future authorized Atlas compilation, using an already installed compatible toolkit:
 
-CMake's [FindCUDAToolkit](https://cmake.org/cmake/help/latest/module/FindCUDAToolkit.html)
-supports host C++ without enabling the CUDA language. We use its
-`CUDA::cuda_driver` imported target. There are no `.cu` files, nvcc compilation,
-architecture flags, runtime-library bundles or precompiled kernels. An explicit
-ON configuration requires the installed toolkit and fails if it is absent.
-Enabled executables also require a functioning vendor driver/library at runtime;
-the OS loader may fail before application error handling if it is missing.
+```sh
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DTST_ENABLE_CUDA=ON \
+  -DCUDAToolkit_ROOT=/path/to/toolkit -DTST_CUDA_ARCHITECTURE=86
+cmake --build build-cuda --parallel 1
+ctest --test-dir build-cuda -R '^(cuda-|solver-reference|solver-offline-cli)' --output-on-failure
+./build-cuda/tst-cuda-info --list --memory
+# Explicit, reduced-only native check; NOT registered in CTest:
+./build-cuda/tst-cuda-solver-tests --native --run --device 0
+```
 
-This follows the established CUDA-first NVIDIA decision in
-[ARCHITECTURE.md](ARCHITECTURE.md). The Driver API avoids bundling the CUDA runtime
-and gives explicit context management. This choice does not settle vendor SDK /
-GPL binary distribution questions: review them before shipping GPU binaries.
-No vendor headers/libraries or upstream GPU code are copied into this repository.
+Do not execute these GPU commands without the operator's scoped authorization and
+existing GPU thermal supervision/watchdog. The native test has a cooperative
+30-second deadline, checks known reduced seed 0/nonce 18 at 10 bits and seed 0/
+nonce 0 at 12 bits against the CPU solver and the modified reduced Swap oracles.
+It does not qualify mainnet, performance or stability. No GPU commands were run
+on the current laptop; no Atlas connection or CUDA installation was performed.
 
-## Interfaces and ownership
+CMake uses [FindCUDAToolkit](https://cmake.org/cmake/help/latest/module/FindCUDAToolkit.html),
+invokes nvcc's supported [`--ptx` phase](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html)
+with C++17, embeds the resulting project PTX and links only `CUDA::cuda_driver`.
+Host code stays C++20. No CUDA runtime library is bundled or linked. PTX is built
+from this repository, not imported. The default compute target is 86 for the
+initial RTX 3080; the driver checks the configured minimum capability and block
+size. Other targets/toolkits/OSes remain unqualified. A newer toolkit's PTX can
+require a newer driver even on the same GPU; propagate JIT/launch errors.
 
-`include/tst/cuda.hpp` exposes CUDA-independent C++20 types:
+`tst-cuda-info` help/startup is inert; `--list` detects devices and `--memory`
+explicitly retains contexts for VRAM queries. `tst-cuda-solve` also defaults to
+help. `--plan` queries no driver; `--run` is required for one synthetic graph.
+Default is reduced 10 bits, 8 MiB total payload budget, one million logical work
+steps and a five-second deadline. Full-size execution additionally requires
+`--edge-bits 29 --allow-full-size` and explicit sufficient budgets; default budgets
+refuse it before touching a driver. Full-size execution/benchmarks are deferred
+until reduced native correctness, cancellation and sanitizer checks pass.
+There is no network, pool, node, wallet or hidden CPU fallback in this CLI.
+`tst-session` remains CPU/reduced/loopback only.
 
-- `Driver`: injectable enumeration, capability, context and memory operations.
-  Native calls use the official Driver API; tests inject `FakeDriver`.
-- `detect`: name, ordinal, PCI identifier, compute capability, multiprocessor
-  count, warp size, thread limit and installed VRAM. It initializes the driver
-  but does not retain a context or allocate memory. CUDA-visible device ordinals
-  are local to the process. Marketing names never enable a solver automatically.
-- `Session`: explicitly retains a selected device's primary context, validates
-  the ordinal and manages a cumulative allocation budget. Operations push and
-  pop the context, preserving the calling thread's previous context on success.
-  It does not reset a device, change context flags, clocks, power, or protections.
-- `Buffer`: move-only allocation owner. It holds a reference to the session state
-  so buffers may outlive the `Session` handle. Destruction frees its allocation;
-  the last state reference releases the retained primary context.
-- `CleanupStatus`: shared, nonthrowing teardown error record. Keep it through
-  destruction to inspect failures and the last native status. Subsequent session
-  queries/allocations fail closed after any recorded cleanup failure; destruction
-  still attempts cleanup. A failed free stays charged to the session budget;
-  there is no forced reset or unbounded retry.
-- `CudaSolver`: implements the existing `solver::Solver` contract without changing
-  CPU, protocol, `Job`, `Candidate`, `Limits`, or `Result` interfaces.
+## Interfaces, resource bounds and errors
 
-The NVIDIA [primary context contract](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__PRIMARY__CTX.html)
-requires balanced retain/release and separate push/pop handling. Contexts can be
-shared with other CUDA clients; we release only our reference, never forcibly
-reset another owner's state. There are no streams, events, worker threads or
-asynchronous operations yet. Use a session and its buffers from one worker at a
-time; concurrent access is not supported.
+`CudaSolver` preserves `Solver`, `Job`, `Candidate`, `Limits` and `Result` usage.
+`SolverOptions` selects device, trim rounds (1..256), survivor capacity (1..2^20),
+aligned chunk size (64..2^20 edges) and reserve VRAM. `memory_required` returns a
+conservative **combined host/device payload bound**, not measured process RSS.
+`MemoryPlan` exposes its parts. `Executor`/factory injection separates host
+orchestration from context-bound GPU operations; the serial test emulator is never
+a native fallback. A solve owns a fresh session, module, nonblocking stream and
+buffers; all unwind before return, including faults and cancellation. Session/
+buffer ownership, nonthrowing cleanup records and fail-closed behavior from
+CUDA preparation are retained. Context push/pop preserves the caller's context;
+we balance primary-context references and never reset a device or change controls.
 
-`CudaSolver::memory_required` and uncancelled `solve` throw typed
-`Error(kernels_unavailable)` for **every** graph size. A pre-cancelled solve returns
-`Status::cancelled`, no candidates and zero work counters. It never reports a
-completed graph, guesses a CUDA memory plan, invokes the CPU solver as a hidden
-fallback or opens a driver context. Future kernels must use the same job identity,
-nonce, limits and stop token; all candidates must pass independent CPU verification
-before submission. `tst-session` remains CPU/reduced/loopback-only.
+For N=2^bits and C=min(N,survivor capacity), device payload is **13N+12C+4** bytes:
+8N endpoints, N liveness bytes, 4N degrees, 12C survivor records and a 4-byte
+counter. Host bound is **46C + solution slots**: records, exact labels, adjacency,
+links, visited bytes and candidate payload. Full-size default capacity 262144
+plans about 6.5 GiB device payload, plus at most about 12 MiB host graph storage.
+This calculation does not prove a 12 GB board will fit or run correctly.
 
-## Memory, cancellation and errors
+The solver leaves 512 MiB free VRAM by default, rechecks actual free bytes before
+every allocation and enforces the cumulative device budget. Context, module/JIT,
+compiler spill storage, driver/display overhead, allocator bookkeeping, stack and
+small control objects are excluded from payload figures. Availability can change
+between check and allocation: failures propagate; never silently lower capacity.
+Host allocation failure returns `memory_limit`. If survivors exceed C, report
+`memory_limit`, the needed count, zero completed graphs and no truncated search.
 
-`Session::memory` queries current free/total bytes via `cuMemGetInfo`. Its context
-may itself consume VRAM. Installed capacity and free VRAM are distinct; neither
-proves the future solver will fit. Allocation checks are explicit library calls,
-never part of discovery or CLI startup. The default allocation policy caps total
-outstanding payload at 8 MiB and leaves 256 MiB free according to the snapshot.
-These are conservative development policies, **not** a mining memory estimate.
-Context/driver overhead is outside the payload budget; no pinned host memory is
-allocated. Future authorized workloads must supply a measured memory plan.
+Work steps count logical edge/node visits in generation, clears, degree counts,
+filters, compaction, host copy/validation and DFS. Each bulk operation checks its
+charge before dispatch. Full-size work therefore needs much more than N steps.
+Stop tokens are checked between launches of at most 2^20 edges/nodes and between
+CPU search visits. There is no work queue or retained stale GPU result. Candidates
+keep exact job/generation/nonce; cancellation discards candidates and completion.
+Caller-side identity/stale checks remain mandatory for the final return race.
+Synchronous vendor calls/JIT and bounded host sorting cannot be preempted; the
+cooperative deadline is not a hardware-hang watchdog. Device errors propagate
+with native codes; no retries, forced resets or automatic restart. Cleanup failure
+invalidates the result and the session. New work requires a fresh solve/session.
 
-Before `cuMemAlloc`, reject zero/host-unrepresentable sizes, cumulative budget
-exhaustion, inconsistent free/total reports and insufficient free VRAM after the
-reserve. Checks use subtraction to avoid unsigned overflow. The
-[allocation API](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html)
-may still fail after preflight if availability changes; propagate that error and
-retain native status. Allocation failures do not consume the budget. Resources
-are not reused after teardown failure.
+`Statistics` adds synchronized wall times for generation, trimming and recovery,
+plus payload, survivor and pass counts. `elapsed_seconds` includes setup/teardown;
+graphs/second uses **completed** graphs only. Work/solution caps and cancellation
+never claim a completed graph. Payload excludes overhead above and is not total
+VRAM/RSS. No power/efficiency numbers or benchmark results are fabricated.
 
-Stop tokens are checked before driver initialization/queries/allocation and
-between stages. Cancellation during retain unwinds the context; cancellation
-during allocation immediately rolls back the returned buffer. Synchronous vendor
-calls cannot be preempted by this stop token. Operational errors are typed and
-throw; cleanup records errors without throwing. The CLI returns nonzero for
-native/disabled-build/cleanup errors and invalid arguments. A failed cleanup
-requires operator review, not an automatic restart loop.
+## Validation boundary
 
-## Essential validation and remaining gates
+CPU tests compare shared arithmetic (including final block/output and nonce
+boundaries) with the unchanged official 29-bit edge oracle; only tiny sampled
+blocks are evaluated. Serial emulation runs the actual host orchestrator on
+10/12-bit graphs, compares its complete candidate sets against the CPU reference
+and validates reduced candidates with modified Swap code. It tests compaction
+order, limits/overflow, stale cancellation at each stage, resource rollback,
+corrupt survivors/proofs and recovery in a fresh session. CLI tests cover inert
+startup, planning, validation and disabled/preflight refusal paths.
 
-The `cuda-backend-interface` suite exercises detection, empty/unavailable drivers,
-invalid ordinals, context preservation, ownership/moves, budget and reserve
-boundaries, allocation races/failures, cancellation rollback and cleanup errors
-through the actual resource manager with a fake driver. `cuda-info-help` and
-`cuda-disabled-cli` exercise safe startup and unavailable/invalid requests.
-Only tiny host objects are used; fake byte counts allocate no device/graph RAM.
-
-These tests do **not** compile or execute the native CUDA adapter against a real
-SDK, test a driver, validate Ampere, validate Windows, measure GPU memory use or
-establish mainnet consensus compatibility. The authoritative positive fixture
-CTest remains unchanged and open. Unmodified Phase 1A/B/C validation receipts are
-retained rather than rerun for this isolated new library.
-
-Next: a separately authorized toolkit build and read-only discovery on the
-RTX 3080 12 GB, followed by a tiny explicit allocation/cancellation lifecycle
-check under existing safety protections. Kernels, GPU benchmarks and live mining
-need their own scoped assignment and correctness gates. OpenCL preparation can
-reuse the host resource/error principles independently; it is outside Phase 2A.
+These checks do **not** test CUDA compilation, kernel scheduling/atomics, native
+Driver ABI/JIT, hardware allocation, Windows, full-size execution or the missing
+mainnet fixture. Essential next validation on Atlas: native build, reduced
+cross-check above, Compute Sanitizer checks, cancellation/cleanup under the existing
+hardware protections; only then a separately authorized bounded 29-bit synthetic
+run. Obtain the authoritative historical mainnet fixture independently before
+closing consensus acceptance. Binary redistribution obligations for the NVIDIA
+driver/toolchain remain a release gate; no vendor files are redistributed here.

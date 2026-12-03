@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 TST Miner contributors
-#include "tst/cuda.hpp"
+#include "tst/cuda_execution.hpp"
 #include <iostream>
 #include <string_view>
 
@@ -19,7 +19,8 @@ int main(int argc, char** argv) {
     try {
         auto driver = tst::cuda::native_driver();
         const auto devices = tst::cuda::detect(*driver);
-        std::cout << "devices=" << devices.size() << " mining_kernels=unavailable hardware_support=unverified\n";
+        std::cout << "devices=" << devices.size() << " mining_kernels=" << (tst::cuda::kernels_built() ? "built-unverified" : "not-built")
+                  << " hardware_support=unverified\n";
         for (const auto& device : devices) {
             std::cout << "device=" << device.ordinal << " name=" << device.name << " pci=" << device.pci_bus_id
                       << " compute=" << device.compute_major << '.' << device.compute_minor
