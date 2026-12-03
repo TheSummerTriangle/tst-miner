@@ -43,3 +43,10 @@ compares the cycle hash, verifies the requested target and tests incorrect nonce
 edge mutation and insufficient difficulty. Add the provenance receipt alongside
 it and exercise successful CLI verification before claiming acceptance. Existing
 component tests do not cover the successful end-to-end proof path.
+
+## Separate Phase 1B reduced fixture
+
+`reduced-10-v1.txt` is an actually generated synthetic 10-bit, 32-edge cycle.
+[Its provenance](reduced-10-v1.md) records the deterministic job and reduced-only
+oracle checks. It is deliberately rejected by the untouched 29-bit verifier.
+It does not replace the missing `swap-positive.txt` and cannot close that gate.

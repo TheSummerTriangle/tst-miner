@@ -1,11 +1,13 @@
 # Proposed architecture
 
-Status: Phase 0 modular design with Phase 1A CPU verifier/CLI implementation,
-2026-12-03. The public CPU interface is documented in [VERIFIER.md](VERIFIER.md);
-other interfaces below remain proposals. The CPU-only C++20/CMake build needs no
-GPU SDK. No GUI, GPU backend or service has been implemented. Positive-proof
-validation remains blocked; component tests do not establish consensus support. [Source evidence and license gates](UPSTREAM.md) govern
-all reuse decisions.
+Status: Phase 0 modular design with Phase 1A CPU verifier/CLI and Phase 1B CPU
+reference solver, 2026-12-03. The public CPU interfaces are documented in
+[VERIFIER.md](VERIFIER.md) and [CPU-SOLVER.md](CPU-SOLVER.md), including job identity,
+nonce, resource limits, cancellation and statistics. Other interfaces below
+remain proposals. The CPU-only C++20/CMake build needs no GPU SDK. No GUI, GPU
+backend or service has been implemented. Positive-mainnet-proof validation
+remains blocked; reduced/component tests do not establish consensus support.
+[Source evidence and license gates](UPSTREAM.md) govern all reuse decisions.
 
 ## Modules and boundaries
 

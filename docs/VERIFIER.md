@@ -174,3 +174,12 @@ obtain and retain an attributable full-size positive vector, cross-check its
 cycle/hash against the official oracle, run nonce/edge/target mutations and a
 successful CLI invocation, then update these results. Do not begin GPU work or
 mark Phase 1A complete before this gate passes.
+
+## Phase 1B branch note
+
+Phase 1B adds two reduced solver test suites and the shared `sipblock64` primitive.
+The existing 608 C++ and 204 independent assertions were rerun successfully,
+alongside 227 solver and 20 offline solver-CLI assertions: four applicable suites
+pass. The historical mainnet-positive gate remains unmodified and was explicitly
+excluded from that run, not passed. The synthetic fixture is documented in
+[CPU-SOLVER.md](CPU-SOLVER.md); it is not evidence for accepting a mainnet proof.

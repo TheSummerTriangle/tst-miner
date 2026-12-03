@@ -1,6 +1,9 @@
 # Benchmark methodology
 
-Phase 0 defines a procedure; **no TST Miner measurements exist**. Correctness is
+Phase 0 defines the mainnet measurement procedure below. Phase 1B now supplies
+[one explicitly reduced-graph smoke measurement](../benchmarks/phase1b-smoke.json)
+and [offline harness metrics](CPU-SOLVER.md). **No TST mainnet mining, GPU or
+energy-efficiency measurements exist.** Correctness is
 an entry gate. Benchmarks must be explicitly authorized, bounded and supervised;
 listing a GPU as available does not authorize a mining run or production pause.
 

@@ -40,6 +40,8 @@ struct Header {
 
 Hash blake2b256(std::span<const std::uint8_t> bytes);
 Keys derive_keys(std::span<const std::uint8_t> pre_pow, std::uint32_t nonce);
+// Compute all 64 outputs once for solver generation; first_edge must be aligned.
+std::array<std::uint64_t, 64> sipblock64(const Keys& keys, std::uint32_t first_edge);
 std::uint64_t sipblock(const Keys& keys, std::uint32_t edge);
 Error validate_cycle(const Keys& keys, std::span<const std::uint32_t> edges);
 PackedProof pack_proof(std::span<const std::uint32_t> edges);

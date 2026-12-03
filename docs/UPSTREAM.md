@@ -6,8 +6,9 @@ revisions are in [upstream-sources.json](upstream-sources.json); links below pin
 reviewed source. Repository metadata alone was not used to establish licensing.
 Phase 0 incorporated no source. Phase 1A now admits the specifically listed
 Swap v3.4.1 verifier/oracle and BLAKE2 files in
-[third_party/README.md](../third_party/README.md). Other reuse gates below remain
-in force. This does not establish positive-proof consensus compatibility.
+[third_party/README.md](../third_party/README.md). Phase 1B further adapts Tromp's incremental CPU graph-search algorithm under its
+explicit GPL alternative and uses reduced-only test builds of the admitted Swap
+verifier; see the same admission record. Other reuse gates below remain in force. This does not establish positive-proof consensus compatibility.
 
 ## Current Swap consensus and encoding
 

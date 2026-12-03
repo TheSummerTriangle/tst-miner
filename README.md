@@ -7,11 +7,13 @@ open-source Swap miner we can build and validate. TST Miner is completely free,
 with **permanently zero developer fees**. There will be no fee mining, mandatory
 accounts, telemetry, advertisements or required proprietary services.
 
-**Status: Phase 1A CPU verifier implemented; positive-proof acceptance blocked.**
+**Status: Phase 1B CPU reference solver and offline harness implemented.**
+Phase 1A positive-mainnet-proof acceptance remains blocked.
 The offline library and CLI build on Debian/GCC. Component/differential tests
 pass, but no authoritative full-size positive proof fixture has been established.
-**Consensus compatibility is not yet declared.** There is no miner, GPU backend,
-pool service or GUI. No GPU or performance result is verified by TST Miner.
+**Consensus compatibility is not yet declared.** The new solver runs bounded,
+reduced synthetic jobs only in the offline CLI. There is no live miner, GPU
+backend, pool service or GUI. No GPU support or mainnet performance result is verified by TST Miner.
 This project is independent of Vega.cpp and Vega Control Center.
 
 ## Planned capabilities
@@ -54,18 +56,17 @@ compatibility claim.
 - [Upstream research](docs/UPSTREAM.md): consensus, protocols, reuse and licenses.
 - [Benchmark methodology](docs/BENCHMARKS.md): correctness and reproducibility.
 - [Compatibility](docs/COMPATIBILITY.md): targets versus verified support.
+- [CPU solver](docs/CPU-SOLVER.md): reduced offline jobs, backend interface and measurements.
 - [Agent guidance](AGENTS.md): scope and development rules.
 
 ## Repository layout
 
-`src/` is reserved for native engine and CLI work; `services/` for node and pool
-adapters; `apps/` for the future GUI; `tests/fixtures/` for public correctness and
-protocol fixtures; `benchmarks/` for the future harness; and `third_party/` for
-explicitly reviewed dependencies. The CPU verifier is in `src/consensus/`, its
-public interface in `include/tst/`,
-and the CLI in `src/cli/`. Test-only official consensus code and the BLAKE2
-implementation are admitted with notices in `third_party/`. Other modules remain
-planning boundaries. No miner or node binary is bundled.
+`src/` holds the CPU verifier, reference solver and offline CLIs; `include/tst/`
+contains their public source interfaces. `services/` and `apps/` remain future
+service/GUI boundaries. `tests/fixtures/` holds correctness data and `benchmarks/`
+retains explicitly scoped measurement receipts. Test-only official consensus code
+and the BLAKE2 implementation are admitted with notices in `third_party/`.
+No live miner or node binary is bundled.
 
 ## Offline verifier build
 
@@ -80,10 +81,24 @@ ctest --test-dir build --output-on-failure
 ```
 
 The full CTest run currently **fails the authoritative-positive-fixtures gate**
-because the required fixture is absent; the other two tests pass. This is an
+because the required fixture is absent; the four component/offline tests pass. This is an
 explicit acceptance blocker, not a successful full qualification. See
 [verifier interface and validation status](docs/VERIFIER.md). Windows executable
 paths depend on the CMake generator; Windows has not been tested.
+
+## Reduced offline solver
+
+```sh
+./build/tst-solve --help
+./build/tst-solve --run --seed 0 --nonce 18 --edge-bits 10 --graphs 1
+```
+
+This explicitly computes a small synthetic graph, reports JSON measurements and
+returns reduced cycles if present. Running without `--run` starts no work.
+The CLI refuses 29-bit execution and network jobs. See
+[CPU-SOLVER.md](docs/CPU-SOLVER.md) for limits, API and the test command that
+explicitly excludes the still-open mainnet fixture gate. Reduced results do not
+establish mainnet consensus compatibility or mining performance.
 
 ## Contributing and license
 

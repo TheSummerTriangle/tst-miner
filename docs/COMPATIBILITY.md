@@ -1,7 +1,9 @@
 # Hardware and platform compatibility
 
 As of 2026-12-03, the CPU verifier/CLI builds on Debian 12 x86-64 with GCC 12.2,
-CMake 3.31.6 and Python 3.11 for tests. Authoritative positive-proof validation is
+CMake 3.31.6 and Python 3.11 for tests. Phase 1B adds a single-thread offline CPU
+solver tested only with small reduced graphs; 29-bit execution was not performed.
+Authoritative positive-proof validation is
 blocked, so consensus compatibility is not declared. Windows is a portability
 target and has not been tested. **No GPU support or benchmark results are
 verified.** Available test equipment is not a compatibility claim.

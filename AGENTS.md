@@ -60,21 +60,33 @@
 
 ## Current checkpoint
 
-Phase 0 is accepted. Phase 1A (2026-12-03) implements a portable C++20 verifier,
-offline CLI, CMake/CTest and pinned official-code differential adapters on branch
-`phase1a/cpu-verifier`, based on `4a5ba0d`. Debian/GCC build and component tests
-pass. **Acceptance is blocked: no authoritative full-size positive Cuckaroo29s
-proof fixture is established.** The full CTest run deliberately fails that gate;
-never describe the component-only pass as consensus compatibility.
+Phase 1B CPU reference solver/offline harness is complete on branch
+`phase1b/cpu-solver`, based on Phase 1A code commit `c33d34a`. Development worktree:
+`~/TST-Miner-phase1b`. The original `~/TST-Miner` worktree, its pre-existing local
+AGENTS edits and its capture binaries were preserved. Do not merge this branch
+or other unaccepted consensus-dependent work into main.
 
-No live mining, GPU/GUI/pool implementation, node installation or Vega changes.
-The independent verifier covers version-10/11 header encodings and unsigned
-128-bit difficulty, including the official 64-bit all-ones sentinel rule.
-`docs/VERIFIER.md` and `tests/fixtures/README.md` retain the validation boundaries
-and exact missing input. Reuse completed checks; do not repeat Phase 0 research.
+Implemented standard C++20 single-thread CPU reference DFS, deterministic synthetic
+jobs, bounded memory/work/candidate handling, cancellation and JSON timing/GPS/
+workspace/RSS measurements. The offline CLI requires `--run` and refuses full-size
+CPU graphs. Header/key/block64 semantics remain Swap-specific. Only small reduced
+graphs were executed. Admitted algorithm attribution and reduced-only oracle
+modifications are recorded in `third_party/README.md` and `docs/CPU-SOLVER.md`.
 
-Exact next action: obtain one attributable full-size positive pre_pow + uint32
-nonce + 32-edge proof from official upstream or verified historical blockchain
-data; record provenance, run the positive differential/mutation/CLI gate and
-complete Phase 1A acceptance. Do not launch a solver/mining workload,
-weaken the gate or extend this task to GPU/protocol services while blocked.
+Essential checks: build passed with one compiler job at nice 19; four applicable
+CTest suites passed (608 + 204 existing assertions, 227 solver + 20 solver-CLI
+assertions). The authoritative mainnet-positive fixture gate remains present and
+was explicitly excluded, not disabled or marked passed. A deterministic synthetic
+10-bit/32-edge fixture (seed 0, nonce 18) passed the modified 10-bit official-code
+oracle and was rejected by the unchanged 29-bit mainnet oracle. The 64-graph
+10-bit discovery/measurement receipt is `benchmarks/phase1b-smoke.json`.
+
+Phase 1A acceptance is still blocked pending an authoritative historical mainnet
+proof. The user reports a separate local official node syncing toward 555555 with
+automatic capture. **Do not monitor, query, stop, reconfigure or otherwise interfere
+with it for Phase 1B.** No node/infrastructure work, live mining, full-size solve,
+GPU kernels, GUI or public-pool hosting was performed in this assignment.
+
+Stop after committing and pushing Phase 1B. Future work needs a scoped assignment;
+mainnet compatibility, 29-bit solver execution/yield, Windows execution and GPU
+support remain unverified. Do not relabel reduced synthetic cycles as mainnet.

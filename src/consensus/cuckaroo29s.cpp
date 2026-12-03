@@ -62,21 +62,25 @@ Keys derive_keys(std::span<const std::uint8_t> pre_pow, std::uint32_t nonce) {
     for (std::size_t i = 0; i < 4; ++i) keys[i] = load_le(std::span(digest).subspan(8 * i, 8));
     return keys;
 }
-std::uint64_t sipblock(const Keys& keys, std::uint32_t edge) {
+std::array<std::uint64_t, 64> sipblock64(const Keys& keys, std::uint32_t first_edge) {
+    if (first_edge & 63u) throw std::invalid_argument("SipHash block must start at a multiple of 64");
     auto state = keys;
-    std::uint64_t selected = 0, last = 0;
-    const auto first = edge & ~63u;
+    std::array<std::uint64_t, 64> output{};
     for (unsigned i = 0; i < 64; ++i) {
-        const auto index = std::uint64_t{first} + i;
+        const auto index = std::uint64_t{first_edge} + i;
         state[3] ^= index;
         sipround(state); sipround(state);
         state[0] ^= index; state[2] ^= 255;
         for (int r = 0; r < 4; ++r) sipround(state);
-        last = state[0] ^ state[1] ^ state[2] ^ state[3];
-        if (i == (edge & 63u)) selected = last;
+        output[i] = state[0] ^ state[1] ^ state[2] ^ state[3];
     }
-    return (edge & 63u) == 63 ? last : selected ^ last;
+    for (unsigned i = 0; i < 63; ++i) output[i] ^= output[63];
+    return output;
 }
+std::uint64_t sipblock(const Keys& keys, std::uint32_t edge) {
+    return sipblock64(keys, edge & ~63u)[edge & 63u];
+}
+
 Error validate_cycle(const Keys& keys, std::span<const std::uint32_t> edges) {
     if (edges.size() != 32) return Error::proof_size;
     std::array<std::uint32_t, 64> endpoints{};
