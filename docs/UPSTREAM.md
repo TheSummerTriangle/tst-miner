@@ -4,7 +4,10 @@ Research date: **2026-12-03**. Findings distinguish source inspection, upstream
 claims and TST validation. No upstream miner or node was executed. Immutable
 revisions are in [upstream-sources.json](upstream-sources.json); links below pin
 reviewed source. Repository metadata alone was not used to establish licensing.
-**No upstream implementation has been incorporated.**
+Phase 0 incorporated no source. Phase 1A now admits the specifically listed
+Swap v3.4.1 verifier/oracle and BLAKE2 files in
+[third_party/README.md](../third_party/README.md). Other reuse gates below remain
+in force. This does not establish positive-proof consensus compatibility.
 
 ## Current Swap consensus and encoding
 
@@ -23,7 +26,7 @@ was performed. [Official release](https://github.com/swap-dev/swap/releases/tag/
 | Graph key | BLAKE2b configured for a 32-byte digest of the hashing blob plus the miner nonce; digest decoded into four little-endian 64-bit SipHash state words |
 | Edge generation | Chained SipHash-2-4 state across a block of 64 indices; each of the first 63 outputs XORs the last output; low/high 32-bit halves masked to 29 bits produce endpoints |
 | Proof hash | Pack each sorted edge into 29 bits, least significant bit first, concatenate into exactly `32*29/8 = 116` bytes; BLAKE2b-256 of this packing |
-| Difficulty | Node reverses the cycle digest for its little-endian integer hash convention; acceptance requires the resulting integer times difficulty to fit within `2^256-1`. Implement exact integer boundaries, not floating point |
+| Difficulty | Node reverses the cycle digest for its little-endian integer hash convention; positive-difficulty acceptance requires integer product at most `2^256-1`. The 64-bit path also rejects the all-ones sentinel. `FORCE_FULL_128_BITS` enables the full-width 128-bit path |
 | Nonces | Header stores `nonce8` (64-bit extranonce, since version 11) and `nonce` (32-bit search nonce) separately; graph hashing appends the search nonce **big-endian**, whereas the serialized block stores it little-endian |
 | Activation | Mainnet Cuckaroo activates at height 555555/version 10; the table lists version 11 at height 750000. Later symbolic version constants are not proof of activation |
 | Cadence | Source target block interval is 15 seconds; cancellation/stale work matters |
@@ -205,7 +208,7 @@ and [GPL compatibility FAQ](https://www.gnu.org/licenses/gpl-faq.html#AllCompati
 
 This is a component admission assessment, not a claim that every upstream
 transitive dependency has been cleared. No incompatible or unclear code was
-imported to complete Phase 0.
+imported to complete Phase 0. The Phase 1A admission record is scoped separately.
 
 ## Micropool recommendation and remaining gates
 

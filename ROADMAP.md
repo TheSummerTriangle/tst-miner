@@ -7,14 +7,22 @@ speed; every release remains free with zero developer fees.
 | Milestone | Deliverable and acceptance gate | Status |
 | --- | --- | --- |
 | Phase 0 — foundation | Independent public repository; pinned upstream research; license risks; modular design; measurement plan and honest support matrix | Complete |
-| Phase 1 — correctness foundation | CMake/C++20 CPU-only library and CLI verifier; deterministic public positive/negative fixtures; exact Cuckaroo29s hashing, target and nonce semantics; bounded mock pool and node replay | Proposed next |
+| Phase 1 — correctness foundation | CMake/C++20 CPU-only library and CLI verifier; deterministic public positive/negative fixtures; exact Cuckaroo29s hashing, target and nonce semantics; bounded mock pool and node replay | Phase 1A verifier implemented; positive-fixture acceptance blocked; protocol replay deferred |
 | Phase 2 — minimal headless miner | Audited reference solver integration, CUDA Ampere and OpenCL Vega paths; explicit start; CPU verification of all proofs; one GPU per run; memory/error/cancellation handling; public-pool dialect tests | Planned |
 | Phase 3 — local autonomy | Official local node manager; direct solo mining; modernized micropool service if licensing permits; one receiving address, loopback defaults, optional authenticated LAN workers; no custodial payouts | Planned |
 | Phase 4 — measured efficiency and scale | Reproducible comparison runs; safe kernel autotuning; three profiles; telemetry; multiple and mixed GPUs; Vega 64/Polaris and further architecture validation | Planned |
 | Phase 5 — desktop experience | Windows/Linux wizard over the same headless interfaces; external official wallet handoff; installation/sync progress; explicit Start/Stop; useful error and sensor states | Planned |
 | Phase 6 — release qualification | Windows/Linux builds, license and dependency notices, corresponding source, clean-machine checks, opt-in endurance tests, documented support matrix and reproducible performance results | Planned |
 
-## First implementation task
+## Current Phase 1A status
+
+CPU verifier, offline CLI, CMake/CTest and component/differential harness are
+implemented. A full-size authoritative positive proof is still missing, so
+consensus compatibility and Phase 1A acceptance remain blocked. See
+[validation status](docs/VERIFIER.md). Pool/node protocol replay was not included
+in the narrower Phase 1A assignment and remains a separate task.
+
+## Correctness milestone scope
 
 Build an **offline C++20 Cuckaroo29s verification and fixture harness**, without
 GPU execution, mining network connections or full GUI work.

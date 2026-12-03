@@ -1,5 +1,6 @@
-# Native code boundary
+# Native code
 
-Reserved for the C++20 CPU verifier, engine, job scheduler, CUDA/OpenCL backends
-and headless CLI. Phase 0 contains no implementation. See
-[architecture](../docs/ARCHITECTURE.md) and the [first task](../ROADMAP.md).
+`consensus/` implements the C++20 CPU verifier and strict text codecs; `cli/`
+contains the offline `tst-verify` executable. Public API: `include/tst/`.
+See [VERIFIER.md](../docs/VERIFIER.md) for build, interface and the unresolved
+positive-fixture acceptance gate. No engine scheduler or GPU backend exists.

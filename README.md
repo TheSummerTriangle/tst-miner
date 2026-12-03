@@ -7,8 +7,11 @@ open-source Swap miner we can build and validate. TST Miner is completely free,
 with **permanently zero developer fees**. There will be no fee mining, mandatory
 accounts, telemetry, advertisements or required proprietary services.
 
-**Status: Phase 0 foundation complete. There is no runnable miner yet.**
-No GPU, operating system, pool or performance result is verified by TST Miner.
+**Status: Phase 1A CPU verifier implemented; positive-proof acceptance blocked.**
+The offline library and CLI build on Debian/GCC. Component/differential tests
+pass, but no authoritative full-size positive proof fixture has been established.
+**Consensus compatibility is not yet declared.** There is no miner, GPU backend,
+pool service or GUI. No GPU or performance result is verified by TST Miner.
 This project is independent of Vega.cpp and Vega Control Center.
 
 ## Planned capabilities
@@ -58,9 +61,29 @@ compatibility claim.
 `src/` is reserved for native engine and CLI work; `services/` for node and pool
 adapters; `apps/` for the future GUI; `tests/fixtures/` for public correctness and
 protocol fixtures; `benchmarks/` for the future harness; and `third_party/` for
-explicitly reviewed dependencies. These currently contain planning notes only.
-Phase 0 includes no GPU engine, GUI implementation, vendored miner or downloaded
-binary. No build or mining command is available.
+explicitly reviewed dependencies. The CPU verifier is in `src/consensus/`, its
+public interface in `include/tst/`,
+and the CLI in `src/cli/`. Test-only official consensus code and the BLAKE2
+implementation are admitted with notices in `third_party/`. Other modules remain
+planning boundaries. No miner or node binary is bundled.
+
+## Offline verifier build
+
+Requires a C++20 compiler and CMake 3.20+. Tests also require Python 3 (standard
+library only). Configuration and tests perform no downloads or network access.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel 1
+ctest --test-dir build --output-on-failure
+./build/tst-verify --help
+```
+
+The full CTest run currently **fails the authoritative-positive-fixtures gate**
+because the required fixture is absent; the other two tests pass. This is an
+explicit acceptance blocker, not a successful full qualification. See
+[verifier interface and validation status](docs/VERIFIER.md). Windows executable
+paths depend on the CMake generator; Windows has not been tested.
 
 ## Contributing and license
 

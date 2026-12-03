@@ -1,7 +1,10 @@
 # Hardware and platform compatibility
 
-As of 2026-12-03, **TST Miner has no implementation, verified hardware support or
-benchmark results**. Available test equipment is not a compatibility claim.
+As of 2026-12-03, the CPU verifier/CLI builds on Debian 12 x86-64 with GCC 12.2,
+CMake 3.31.6 and Python 3.11 for tests. Authoritative positive-proof validation is
+blocked, so consensus compatibility is not declared. Windows is a portability
+target and has not been tested. **No GPU support or benchmark results are
+verified.** Available test equipment is not a compatibility claim.
 
 | Target hardware | Memory supplied by project owner | Intended first backend | Priority | TST validation |
 | --- | --- | --- | --- | --- |
@@ -12,8 +15,8 @@ benchmark results**. Available test equipment is not a compatibility claim.
 | NVIDIA Turing, Ada, Blackwell and future architectures | Model-dependent | CUDA, subject to compiler/driver availability | Extensibility target | Not tested |
 | AMD RDNA and future architectures | Model-dependent | OpenCL first; Vulkan candidate | Extensibility target | Not tested |
 
-Windows and Linux are both product targets; neither is supported by a TST Miner
-binary yet. Windows GPU memory budgets and display use can reduce available VRAM;
+Windows and Linux are both complete-product targets; the current Linux CPU
+development build does not establish supported mining on either platform. Windows GPU memory budgets and display use can reduce available VRAM;
 installed capacity alone does not establish viability. No minimum VRAM is set.
 Historical upstream claims of 4–6 GB operation apply to those miners and versions,
 not to TST Miner. Do not recommend unsupported legacy operating systems just to

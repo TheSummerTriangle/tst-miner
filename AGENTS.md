@@ -60,14 +60,21 @@
 
 ## Current checkpoint
 
-Phase 0, 2026-12-03: documentation and empty module boundaries only. Upstream
-source and official release metadata reviewed; no miner/node installed or run,
-no GPU tests, no compatibility or performance verification. Original documents
-use GPL-3.0-or-later. Licensing gates and protocol uncertainties are recorded in
-`docs/UPSTREAM.md`; they are not implementation permissions.
+Phase 0 is accepted. Phase 1A (2026-12-03) implements a portable C++20 verifier,
+offline CLI, CMake/CTest and pinned official-code differential adapters on branch
+`phase1a/cpu-verifier`, based on `4a5ba0d`. Debian/GCC build and component tests
+pass. **Acceptance is blocked: no authoritative full-size positive Cuckaroo29s
+proof fixture is established.** The full CTest run deliberately fails that gate;
+never describe the component-only pass as consensus compatibility.
 
-Phase 0 ends after initial commit, publication and essential repository checks.
-The recommended next task, requiring a new scoped assignment, is the offline
-C++ CPU verifier and consensus/protocol fixture harness described in `ROADMAP.md`.
-Do not begin GUI or GPU engine implementation as an automatic continuation.
-Update this checkpoint at meaningful project-state changes; avoid session logs.
+No live mining, GPU/GUI/pool implementation, node installation or Vega changes.
+The independent verifier covers version-10/11 header encodings and unsigned
+128-bit difficulty, including the official 64-bit all-ones sentinel rule.
+`docs/VERIFIER.md` and `tests/fixtures/README.md` retain the validation boundaries
+and exact missing input. Reuse completed checks; do not repeat Phase 0 research.
+
+Exact next action: obtain one attributable full-size positive pre_pow + uint32
+nonce + 32-edge proof from official upstream or verified historical blockchain
+data; record provenance, run the positive differential/mutation/CLI gate and
+complete Phase 1A acceptance. Do not launch a solver/mining workload,
+weaken the gate or extend this task to GPU/protocol services while blocked.

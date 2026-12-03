@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.20)
+project(tst_miner VERSION 0.1.0 LANGUAGES C CXX)
+
+add_library(tst_blake2 STATIC third_party/swap-c29/blake2b-ref.c)
+target_include_directories(tst_blake2 PUBLIC third_party/swap-c29)
+set_target_properties(tst_blake2 PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+
+add_library(tst_consensus STATIC src/consensus/cuckaroo29s.cpp src/consensus/text.cpp)
+target_compile_features(tst_consensus PUBLIC cxx_std_20)
+set_target_properties(tst_consensus PROPERTIES CXX_EXTENSIONS NO)
+target_include_directories(tst_consensus PUBLIC include)
+target_link_libraries(tst_consensus PRIVATE tst_blake2)
+if(MSVC)
+    target_compile_options(tst_consensus PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(tst_consensus PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
+endif()
+
+add_executable(tst-verify src/cli/verify.cpp)
+target_link_libraries(tst-verify PRIVATE tst_consensus)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_library(swap_oracle STATIC third_party/swap-c29/cuckaroo29s.cpp tests/oracle/oracle.cpp)
+    target_compile_features(swap_oracle PRIVATE cxx_std_20)
+    target_include_directories(swap_oracle PRIVATE include tests/oracle)
+    target_link_libraries(swap_oracle PRIVATE tst_blake2)
+    add_executable(tst-consensus-tests tests/consensus_tests.cpp)
+    target_include_directories(tst-consensus-tests PRIVATE tests/oracle src/consensus)
+    target_link_libraries(tst-consensus-tests PRIVATE tst_consensus swap_oracle)
+    add_test(NAME consensus-differential COMMAND tst-consensus-tests)
+    set_tests_properties(consensus-differential PROPERTIES TIMEOUT 30)
+    add_test(NAME authoritative-positive-fixtures
+        COMMAND tst-consensus-tests --positive-fixture ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/swap-positive.txt)
+    set_tests_properties(authoritative-positive-fixtures PROPERTIES TIMEOUT 30)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME independent-arithmetic-and-cli
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py
+        $<TARGET_FILE:tst-verify> $<TARGET_FILE:tst-consensus-tests>)
+    set_tests_properties(independent-arithmetic-and-cli PROPERTIES TIMEOUT 30)
+endif()
