@@ -4,8 +4,11 @@ Status: Phase 0 modular design with Phase 1A CPU verifier/CLI and Phase 1B CPU
 reference solver, 2026-12-03. The public CPU interfaces are documented in
 [VERIFIER.md](VERIFIER.md) and [CPU-SOLVER.md](CPU-SOLVER.md), including job identity,
 nonce, resource limits, cancellation and statistics. Other interfaces below
-remain proposals. The CPU-only C++20/CMake build needs no GPU SDK. No GUI, GPU
-backend or service has been implemented. Positive-mainnet-proof validation
+remain proposals. Phase 1C adds a transport-independent
+[protocol state machine and bounded loopback runner](STRATUM.md) over those solver
+interfaces. The CPU-only C++20/CMake build needs no GPU SDK. No GUI, GPU
+backend or production service has been implemented; the localhost mock is a
+short-lived development tool. Positive-mainnet-proof validation
 remains blocked; reduced/component tests do not establish consensus support.
 [Source evidence and license gates](UPSTREAM.md) govern all reuse decisions.
 

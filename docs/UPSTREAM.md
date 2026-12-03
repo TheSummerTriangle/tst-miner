@@ -233,3 +233,12 @@ and any selected Photon/GGM files; attributable known-good full-size proof and
 RPC/dialect fixtures; live interoperability with selected current pools/nodes;
 actual OS/driver/VRAM behavior; and distributable GPU dependencies. These block
 specific later reuse, support claims or binary releases, not this foundation.
+
+## Phase 1C implementation boundary
+
+The reviewed Swap JSON-RPC wire behavior above now informs the independent
+[client/offline mock implementation](STRATUM.md). This admits no micropool,
+public-pool or reference-controller source. The added yyjson reader is separately
+pinned and licensed in [third_party/README.md](../third_party/README.md). Simulation
+jobs carry explicit reduced-only extensions; no live public-pool validation or
+mainnet fixture acceptance is inferred from the offline lifecycle tests.

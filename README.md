@@ -7,12 +7,13 @@ open-source Swap miner we can build and validate. TST Miner is completely free,
 with **permanently zero developer fees**. There will be no fee mining, mandatory
 accounts, telemetry, advertisements or required proprietary services.
 
-**Status: Phase 1B CPU reference solver and offline harness implemented.**
+**Status: Phase 1C Swap protocol client and localhost simulation implemented.**
 Phase 1A positive-mainnet-proof acceptance remains blocked.
 The offline library and CLI build on Debian/GCC. Component/differential tests
 pass, but no authoritative full-size positive proof fixture has been established.
 **Consensus compatibility is not yet declared.** The new solver runs bounded,
-reduced synthetic jobs only in the offline CLI. There is no live miner, GPU
+reduced synthetic jobs only in offline CLIs, including a bounded loopback mock-pool
+session. There is no live miner, GPU
 backend, pool service or GUI. No GPU support or mainnet performance result is verified by TST Miner.
 This project is independent of Vega.cpp and Vega Control Center.
 
@@ -57,6 +58,7 @@ compatibility claim.
 - [Benchmark methodology](docs/BENCHMARKS.md): correctness and reproducibility.
 - [Compatibility](docs/COMPATIBILITY.md): targets versus verified support.
 - [CPU solver](docs/CPU-SOLVER.md): reduced offline jobs, backend interface and measurements.
+- [Stratum client](docs/STRATUM.md): offline protocol lifecycle and localhost mock.
 - [Agent guidance](AGENTS.md): scope and development rules.
 
 ## Repository layout
@@ -81,7 +83,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 The full CTest run currently **fails the authoritative-positive-fixtures gate**
-because the required fixture is absent; the four component/offline tests pass. This is an
+because the required fixture is absent; the component/offline suites have passing receipts. This is an
 explicit acceptance blocker, not a successful full qualification. See
 [verifier interface and validation status](docs/VERIFIER.md). Windows executable
 paths depend on the CMake generator; Windows has not been tested.
@@ -99,6 +101,20 @@ The CLI refuses 29-bit execution and network jobs. See
 [CPU-SOLVER.md](docs/CPU-SOLVER.md) for limits, API and the test command that
 explicitly excludes the still-open mainnet fixture gate. Reduced results do not
 establish mainnet consensus compatibility or mining performance.
+
+## Offline pool lifecycle
+
+```sh
+python3 tools/mock_pool.py --scenario accept --lifetime 10
+# In another terminal, use the ephemeral port printed by the mock:
+./build/tst-session --run --port PORT
+```
+
+The native client authenticates, receives deterministic reduced work, runs the CPU
+reference solver and handles mock proof responses. It connects only to literal
+loopback, enforces finite limits and supports cancellation. No node or public pool
+connection is made. See [STRATUM.md](docs/STRATUM.md) for controls, supported wire
+formats, test scenarios and remaining compatibility gates.
 
 ## Contributing and license
 

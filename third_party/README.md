@@ -64,3 +64,25 @@ check reduced cycle membership only; upstream's 29-bit proof hash packing remain
 unchanged and is not used as a reduced difficulty/hash oracle. They are explicitly
 not official mainnet consensus implementations. The untouched 29-bit oracle
 remains a separate target, and the historical mainnet fixture gate stays open.
+
+## Phase 1C JSON parser admission
+
+`yyjson/yyjson.c`, `yyjson/yyjson.h` and `yyjson/LICENSE` are exact upstream files
+from **yyjson 0.10.0**, annotated tag object
+`a963bbe338fb0a1e862637d1fc1389e357a07629`, commit
+`9ddba001a4ea88e93b46932e5c5b87b222e19a5f`:
+[official source](https://github.com/ibireme/yyjson/tree/9ddba001a4ea88e93b46932e5c5b87b222e19a5f).
+Copyright (c) 2020 YaoYuan. Its explicit [MIT grant](yyjson/LICENSE) is compatible
+with the project's GPLv3 terms; original attribution/license remains intact.
+No source modifications. CMake disables unused writer/utilities, non-standard
+JSON and fast floating-point conversion; UTF-8 validation remains enabled.
+
+The client uses the reader's raw-number mode to preserve integer lexemes and a
+fixed 256 KiB parsing arena. TST separately enforces frame, nesting, field and
+request bounds. No dependencies are fetched during configure/build/test. A native
+C parser avoids a heavyweight C++ JSON template dependency on the low-memory host.
+
+Swap Stratum encoding/state handling and the Python mock are independently
+implemented from the protocol behavior already reviewed in Phase 0. No code from
+the license-gated micropool/public-pool/reference-miner controllers is imported.
+Their fee, wallet, network-hosting and accounting machinery remains excluded.

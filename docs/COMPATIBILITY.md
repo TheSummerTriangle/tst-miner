@@ -47,3 +47,11 @@ memory limits, integer operations and the atomics actually used. Query the
 OpenCL extensions or Vulkan features on each OS/driver; do not infer them solely
 from GPU marketing names. Unsupported capabilities should produce an explanation
 and a safe disabled device, not a crash or an unverified fallback.
+
+## Phase 1C protocol scope
+
+Native protocol/actual loopback socket tests pass on the Debian development host.
+Only reduced synthetic jobs are executed. Windows socket code is provided but
+untested; TLS/public endpoint support and live pool/mainnet interoperability are
+not qualified. No GPU support claim changes. The historical mainnet fixture gate
+remains open. See [STRATUM.md](STRATUM.md).

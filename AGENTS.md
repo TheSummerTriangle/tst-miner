@@ -60,33 +60,39 @@
 
 ## Current checkpoint
 
-Phase 1B CPU reference solver/offline harness is complete on branch
-`phase1b/cpu-solver`, based on Phase 1A code commit `c33d34a`. Development worktree:
-`~/TST-Miner-phase1b`. The original `~/TST-Miner` worktree, its pre-existing local
-AGENTS edits and its capture binaries were preserved. Do not merge this branch
-or other unaccepted consensus-dependent work into main.
+Phase 1C Stratum client/offline pool simulation is complete on branch
+`phase1c/stratum-client`, based on Phase 1B `e88231b`. Worktree:
+`~/TST-Miner-phase1c`. Separate Phase 1A/1B worktrees and their existing files,
+including daemon capture binaries, were preserved. No merge into main.
 
-Implemented standard C++20 single-thread CPU reference DFS, deterministic synthetic
-jobs, bounded memory/work/candidate handling, cancellation and JSON timing/GPS/
-workspace/RSS measurements. The offline CLI requires `--run` and refuses full-size
-CPU graphs. Header/key/block64 semantics remain Swap-specific. Only small reduced
-graphs were executed. Admitted algorithm attribution and reduced-only oracle
-modifications are recorded in `third_party/README.md` and `docs/CPU-SOLVER.md`.
+Implemented native protocol state machine, exact integer/opaque ID handling,
+login/jobs/submissions/replies/keepalives, bounded deadlines/reconnect backoff,
+cooperative solver cancellation and stale/late/lost-share handling. A bounded
+nonce ledger prevents lost acknowledgments from replaying submitted work.
+The transport is literal loopback only; known node ports are refused. Runtime
+executes only domain-checked reduced synthetic jobs under finite graph/work/
+memory/submission/time limits. `tst-session --run --port N` is explicit; opening
+help starts no socket/solver. Test mock is `tools/mock_pool.py`, not a service.
 
-Essential checks: build passed with one compiler job at nice 19; four applicable
-CTest suites passed (608 + 204 existing assertions, 227 solver + 20 solver-CLI
-assertions). The authoritative mainnet-positive fixture gate remains present and
-was explicitly excluded, not disabled or marked passed. A deterministic synthetic
-10-bit/32-edge fixture (seed 0, nonce 18) passed the modified 10-bit official-code
-oracle and was rejected by the unchanged 29-bit mainnet oracle. The 64-graph
-10-bit discovery/measurement receipt is `benchmarks/phase1b-smoke.json`.
+Essential validation: one-job low-priority build passed with no warnings. The new
+`stratum-protocol` suite passed 73 assertions; `stratum-offline-lifecycle` passed
+98 assertions over actual loopback sockets (171 total), covering accepted,
+rejected/stale replies, malformed/oversize/fragmented/coalesced frames, replacement,
+nonces, disconnect/reconnect, lost acknowledgments without replay, cancellation,
+auth/job timeouts and mainnet execution refusal. Existing Phase 1A/1B code/tests
+were not modified; their prior 1059-assertion receipts are retained rather than
+repeated. The mainnet-positive gate remains in CTest and is not marked passed.
 
-Phase 1A acceptance is still blocked pending an authoritative historical mainnet
-proof. The user reports a separate local official node syncing toward 555555 with
-automatic capture. **Do not monitor, query, stop, reconfigure or otherwise interfere
-with it for Phase 1B.** No node/infrastructure work, live mining, full-size solve,
-GPU kernels, GUI or public-pool hosting was performed in this assignment.
+Admission: pinned yyjson 0.10.0 reader under its compatible MIT license; source,
+exact commit and build flags are documented in `third_party/README.md`. No
+license-gated pool/controller code was copied. `docs/STRATUM.md` records supported
+Swap dialects, simulation extensions, interfaces, controls and limitations.
 
-Stop after committing and pushing Phase 1B. Future work needs a scoped assignment;
-mainnet compatibility, 29-bit solver execution/yield, Windows execution and GPU
-support remain unverified. Do not relabel reduced synthetic cycles as mainnet.
+Phase 1A acceptance still needs the authoritative historical mainnet proof.
+Public transport/TLS, real-pool interoperability, Windows socket execution and
+mainnet solving remain unqualified. **Do not query, monitor, reconfigure or stop
+the separately running Swap daemon.** No live mining, public pool connection,
+GPU/GUI work or additional infrastructure was performed in Phase 1C.
+
+Stop after committing/pushing this branch. Future work requires a scoped task;
+never use reduced mock acceptance to close the historical mainnet fixture gate.
