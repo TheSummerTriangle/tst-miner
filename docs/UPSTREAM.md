@@ -242,3 +242,14 @@ public-pool or reference-controller source. The added yyjson reader is separatel
 pinned and licensed in [third_party/README.md](../third_party/README.md). Simulation
 jobs carry explicit reduced-only extensions; no live public-pool validation or
 mainnet fixture acceptance is inferred from the offline lifecycle tests.
+
+## Phase 2A implementation boundary
+
+CUDA host discovery/resource management is original project code using the
+published NVIDIA Driver API; no Tromp/Swap miner GPU source, vendor header,
+library, binary or kernel is incorporated. The default build and tests require no
+SDK. Optional host compilation links the user-installed `CUDA::cuda_driver`
+CMake target. This is a dependency choice, not clearance to redistribute NVIDIA
+components or GPU binaries; the vendor toolchain/driver distribution question
+above remains open. See [CUDA.md](CUDA.md) for API references and validation limits.
+The Phase 0 CUDA-first direction is reused without repeating solver research.

@@ -188,3 +188,16 @@ Then admit an initial solver and minimal job adapter, measure actual VRAM and
 correctness, and qualify hardware one combination at a time. Protocol fixtures,
 source notices and safety behavior must exist before live mining. GUI, pool
 modernization, node downloads and performance tuning remain later scoped tasks.
+
+## Phase 2A CUDA boundary
+
+The [CUDA preparation interface](CUDA.md) implements the host side of the proposed
+CUDA boundary. `tst_cuda` is an independent library over `tst_solver`; neither the
+CPU verifier nor Stratum depends on CUDA. A disabled adapter remains the default.
+A toolkit build uses the Driver API with retained primary contexts and scoped
+context push/pop, avoiding CUDA runtime bundling. RAII buffers, allocation budgets,
+stop tokens and observable cleanup errors are testable through an injected driver.
+The existing `Solver` contract is unchanged; CUDA execution and memory planning
+explicitly throw `kernels_unavailable`. No graph starts and no candidate is emitted.
+Native toolkit and hardware qualification are pending; no architecture is enabled
+based on its reported compute capability alone.

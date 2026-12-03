@@ -55,3 +55,12 @@ Only reduced synthetic jobs are executed. Windows socket code is provided but
 untested; TLS/public endpoint support and live pool/mainnet interoperability are
 not qualified. No GPU support claim changes. The historical mainnet fixture gate
 remains open. See [STRATUM.md](STRATUM.md).
+
+## Phase 2A preparation scope
+
+The disabled CUDA build, backend resource manager and fake-driver tests build/run
+on the same Debian/GCC development platform. The optional native Driver API source
+has not been compiled against an installed toolkit or exercised on a GPU. Windows
+is untested. RTX 3080 12 GB remains the first hardware validation target; no table
+entry is promoted by fake capability reporting or allocation tests. See
+[CUDA.md](CUDA.md). The historical positive-proof gate remains open.

@@ -60,39 +60,39 @@
 
 ## Current checkpoint
 
-Phase 1C Stratum client/offline pool simulation is complete on branch
-`phase1c/stratum-client`, based on Phase 1B `e88231b`. Worktree:
-`~/TST-Miner-phase1c`. Separate Phase 1A/1B worktrees and their existing files,
-including daemon capture binaries, were preserved. No merge into main.
+Phase 2A CUDA preparation is implemented on `phase2a/cuda-prep`, based on
+Phase 1C `9cafdaa`, in the isolated `~/TST-Miner-phase2a` worktree. No main merge.
+Separate Phase 1A/B/C worktrees and existing local files are preserved.
 
-Implemented native protocol state machine, exact integer/opaque ID handling,
-login/jobs/submissions/replies/keepalives, bounded deadlines/reconnect backoff,
-cooperative solver cancellation and stale/late/lost-share handling. A bounded
-nonce ledger prevents lost acknowledgments from replaying submitted work.
-The transport is literal loopback only; known node ports are refused. Runtime
-executes only domain-checked reduced synthetic jobs under finite graph/work/
-memory/submission/time limits. `tst-session --run --port N` is explicit; opening
-help starts no socket/solver. Test mock is `tools/mock_pool.py`, not a service.
+`tst_cuda` provides optional CMake Driver API integration (default OFF), NVIDIA
+identity/capability queries, explicit VRAM queries, bounded RAII allocations,
+context retain/release and push/pop, cancellation and typed errors. An injectable
+Driver makes resource behavior testable without CUDA. `CudaSolver` implements the
+unchanged Solver interface but throws `kernels_unavailable` for execution and
+memory planning; pre-cancelled calls return cancelled with no work. No kernels,
+GPU workloads, toolkit installation, Atlas access or Vega changes occurred.
+`tst-cuda-info` queries nothing on startup/help; `--list` is explicit, and
+`--memory` separately opts into context creation. No allocation/mining CLI exists.
+See `docs/CUDA.md` for contracts and remaining qualification gates.
 
-Essential validation: one-job low-priority build passed with no warnings. The new
-`stratum-protocol` suite passed 73 assertions; `stratum-offline-lifecycle` passed
-98 assertions over actual loopback sockets (171 total), covering accepted,
-rejected/stale replies, malformed/oversize/fragmented/coalesced frames, replacement,
-nonces, disconnect/reconnect, lost acknowledgments without replay, cancellation,
-auth/job timeouts and mainnet execution refusal. Existing Phase 1A/1B code/tests
-were not modified; their prior 1059-assertion receipts are retained rather than
-repeated. The mainnet-positive gate remains in CTest and is not marked passed.
+Essential validation: low-priority, one-job Debian/GCC Debug build passed without
+warnings. All three CUDA-related CTest checks pass: 73 fake-driver interface
+assertions, 8 disabled CLI assertions and the help check. An explicit CUDA-ON
+configuration failed clearly because the toolkit is absent, as intended. Native
+adapter compilation against an SDK, real driver/hardware operation and Windows
+remain untested. Prior Phase 1A/B/C receipts (1059 + 171 assertions) are retained;
+unchanged parent tests were not rerun. No GPU support/performance is claimed.
+The authoritative positive-fixture CTest and its failure gate are unchanged.
 
-Admission: pinned yyjson 0.10.0 reader under its compatible MIT license; source,
-exact commit and build flags are documented in `third_party/README.md`. No
-license-gated pool/controller code was copied. `docs/STRATUM.md` records supported
-Swap dialects, simulation extensions, interfaces, controls and limitations.
+Owner suspended blockchain synchronization pending migration to a new laptop.
+The separately managed Swap daemon/supervisor was stopped and boot startup is
+disabled; automatic capture and resource monitoring lived in that supervisor and
+are stopped too. Data, binaries, configuration and captures remain in place with
+a local suspension note. Do not resume, monitor or reconfigure them without a new
+scoped instruction. The historical authoritative mainnet proof gate remains open.
+No live mining; public pool hosting and additional infrastructure are deferred.
 
-Phase 1A acceptance still needs the authoritative historical mainnet proof.
-Public transport/TLS, real-pool interoperability, Windows socket execution and
-mainnet solving remain unqualified. **Do not query, monitor, reconfigure or stop
-the separately running Swap daemon.** No live mining, public pool connection,
-GPU/GUI work or additional infrastructure was performed in Phase 1C.
-
-Stop after committing/pushing this branch. Future work requires a scoped task;
-never use reduced mock acceptance to close the historical mainnet fixture gate.
+Stop after committing/pushing this branch. Next hardware step, only when separately
+authorized: toolkit build, read-only RTX 3080 12 GB discovery, then a tiny bounded
+resource lifecycle check. CUDA kernels/OpenCL development need their own tightly
+scoped assignment; no unaccepted consensus-dependent work is merged into main.
