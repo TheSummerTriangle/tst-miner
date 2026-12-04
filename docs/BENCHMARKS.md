@@ -140,3 +140,8 @@ from performance timings. PPT remains distinct from total board power.
 The [Phase 3C.2 early-trimming receipt](AMD-EARLY-TRIMMING.md) adds three short
 alternating pairs under the same verified independent fan policy. Stride-sensitive
 GPU timing is distinguished from unmeasured cache counters; PPT is not board power.
+
+The [Phase 3C.3 hash batching receipt](AMD-HASH-BATCHING.md) uses
+`--batched --early-trim` as control and merges only generation/recovery dispatches
+within their existing work window. It records rejected kernel experiments and a
+VRAM reclamation refusal alongside the final matched measurements.

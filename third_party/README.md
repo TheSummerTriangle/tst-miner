@@ -201,3 +201,12 @@ GPL-2.0-or-later election and full notices remain applicable. The historical Gri
 OpenCL source was inspected as research only; its FAIR MINING file header is not
 cleared and no code is imported. Fan-controller, service, test and orchestration
 additions are original GPL-3.0-or-later project code.
+
+## Phase 3C.3 AMD hash dispatch batching
+
+`src/opencl/solver.cpp` changes original host scheduling around the already
+admitted kernels. The retained implementation does not modify
+`src/opencl/kernels.cl`, hash arithmetic or CPU recovery. API, CLI, test and
+comparison additions are original GPL-3.0-or-later project code. No new upstream
+file or dependency is imported; the Phase 3B per-file GPL election and notices
+remain. [Execution receipt](../docs/AMD-HASH-BATCHING.md).

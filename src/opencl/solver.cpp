@@ -50,6 +50,8 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
     if(options.early_trim && (!options.batched || options.trim_split_diagnostic))
         throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
+    if(options.hash_batch && (!options.batched || !options.early_trim))
+        throw std::invalid_argument("hash batching requires batched early trimming");
     if(options.trim_split_diagnostic && (!options.batched || !options.profiling))
         throw std::invalid_argument("split diagnostic requires batched execution and profiling");
     if(options.diagnostic_bucket_capacity>17408)
@@ -357,12 +359,18 @@ struct Resources {
         s.workspace_peak_bytes=p.device_bytes+p.host_bytes;
         const auto keys=c29s::derive_keys(job.pre_pow,job.nonce);
         unsigned live=p.edges;
+        // A merged dispatch covers exactly the existing eight-chunk checkpoint
+        // window. Complete it before enqueueing any subsequent hash dispatch.
+        const unsigned hash_chunk=opts.chunk_edges*(opts.hash_batch ? 8u : 1u);
         const unsigned bucket_chunk=optimized ? 8192u : 1024u;
         fill(ca,0);fill(cb,0);fill(status,0);
         {Timer t{s.generation_seconds};
-            for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
-                unsigned count=std::min(opts.chunk_edges,p.edges-first);
-                control.perform(count,[&]{generated(generate,keys,first,count,false);batch(control);});
+            for(unsigned first=0;first<p.edges;first+=hash_chunk) {
+                unsigned count=std::min(hash_chunk,p.edges-first);
+                control.perform(count,[&] {
+                    generated(generate,keys,first,count,false);
+                    if(opts.hash_batch) {check();control.check();} else batch(control);
+                });
                 s.edges_generated+=count;
             }
             check();control.check();
@@ -423,9 +431,12 @@ struct Resources {
                 control.check();fill(table,0xffffffffu);
                 args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live,CommandKind::hash);
                 check();control.check();fill(status,0,4,4);
-                for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
-                    unsigned count=std::min(opts.chunk_edges,p.edges-first);
-                    control.perform(count,[&]{generated(recover,keys,first,count,true);batch(control);});
+                for(unsigned first=0;first<p.edges;first+=hash_chunk) {
+                    unsigned count=std::min(hash_chunk,p.edges-first);
+                    control.perform(count,[&] {
+                        generated(recover,keys,first,count,true);
+                        if(opts.hash_batch) {check();control.check();} else batch(control);
+                    });
                 }
                 if(check()!=live) throw Error(ErrorCode::driver,"OpenCL recovered population mismatch");
                 control.check();read(records,output.get(),12ULL*live);

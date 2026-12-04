@@ -13,7 +13,7 @@ for args in [[], ['--help']]:
     result = run(args)
     assert result.returncode == 0 and 'Usage:' in result.stdout, result
     checks += 1
-for args in [['--plan'], ['--plan', '--batched', '--profile'], ['--plan', '--batched', '--early-trim'], ['--plan', '--edge-bits', '29', '--allow-full-size',
+for args in [['--plan'], ['--plan', '--batched', '--profile'], ['--plan', '--batched', '--early-trim'], ['--plan', '--batched', '--early-trim', '--hash-batch'], ['--plan', '--edge-bits', '29', '--allow-full-size',
                           '--memory-bytes', str(8 * 1024**3)]]:
     result = run(args)
     assert result.returncode == 0 and 'memory_required=' in result.stdout, result
@@ -29,6 +29,8 @@ for args in [['--memory'], ['--mine'], ['--run', '--plan'], ['--run'],
              ['--plan', '--edge-bits', '5'], ['--plan', '--edge-bits', '30'],
              ['--plan', '--edge-bits', '29'], ['--plan', '--nonce', str(2**32)],
              ['--plan', '--timeout-ms', '0'], ['--plan', '--trim-rounds', '0'],
+             ['--plan', '--hash-batch'], ['--plan', '--batched', '--hash-batch'],
+             ['--plan', '--batched', '--early-trim', '--hash-batch', '--hash-batch'],
              ['--plan', '--early-trim'], ['--plan', '--trim-split'],
              ['--plan', '--batched', '--batched'], ['--plan', '--profile', '--profile']]:
     result = run(args)

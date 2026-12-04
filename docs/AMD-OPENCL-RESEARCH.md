@@ -155,3 +155,7 @@ batching plus event profiling. See [matched execution measurements](AMD-OPENCL-B
 Phase 3C.2 adds opt-in [odd-stride early trimming](AMD-EARLY-TRIMMING.md) and the
 explicitly authorized [independent Vega64 fan controller](AMD-FAN-CONTROL.md).
 The batched control and historical mainnet fixture gate are preserved.
+
+Phase 3C.3 profiles generation/recovery and adds opt-in
+[hash dispatch batching](AMD-HASH-BATCHING.md), using `--batched --early-trim` as
+control. Hash kernels, trim semantics and device payload remain unchanged.

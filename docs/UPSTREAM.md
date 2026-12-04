@@ -339,3 +339,11 @@ implementation are original project additions around the existing admitted
 algorithm. Per-file scope is in [dependency admission](../third_party/README.md#phase-3c2-amd-early-trimming).
 [Measured analysis and limitations](AMD-EARLY-TRIMMING.md) distinguish source/ISA
 evidence from hardware-counter claims. No new dependency or opaque binary adopted.
+
+## Phase 3C.3 non-trimming dispatch overhead
+
+The retained change merges each existing eight-chunk generation/recovery work
+window into one host dispatch. `src/opencl/kernels.cl` is unchanged from Phase
+3C.2. API, CLI, test and comparison-harness additions are original project code;
+no source, binary or dependency was imported and existing grants/notices remain.
+[Profile, validation and matched measurements](AMD-HASH-BATCHING.md).
