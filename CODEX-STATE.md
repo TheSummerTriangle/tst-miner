@@ -1,7 +1,7 @@
 # Codex state — Phase 2D V2 feasibility complete
 
 - Assignment complete: one CUDA V2 prototype, essential offline validation and
-  matched measurements. Commit/push branch and stop; no further work authorized.
+  matched measurements. Branch pushed to origin; no further work authorized.
 - Branch phase2d/cuda-v2, isolated worktree TST-Miner-cuda-v2, base dbd7f4a.
   Last code commit **2b4d073**; final documentation/state commit is separate HEAD.
 - Opt-in --v2 SM 8.6 executor: direct endpoint bucket generation, checked
@@ -31,4 +31,6 @@
   Private scripts/raw receipts /tmp/tst-v2 and existing Windows toolchain area;
   Windows SFTP download truncated at 200 KiB; legacy SCP copied the complete
   653312-byte results archive, all contents extracted/parsed. No system changes.
-- Exact next action: push phase2d/cuda-v2, report actual results and stop.
+- Published code 2b4d073 and results c42d04b on origin/phase2d/cuda-v2.
+  This final state-only commit is separate HEAD.
+- Exact next action: report actual results and stop. No pending task or blocker.
