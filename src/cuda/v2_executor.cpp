@@ -3,6 +3,7 @@
 #include "tst/cuda_execution.hpp"
 #include <cuda.h>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <utility>
 #include "tst_cuda_ptx.hpp"
@@ -134,11 +135,11 @@ public:
         // shared mem = GEN2D_V_BKTS * GEN2D_MAG * 8 (Edges) + GEN2D_V_BKTS * 4 (counts)
         static constexpr unsigned SHMEM = 64u * 24u * 8u + 64u * 4u; // 12544 bytes
         if(p_.edges < BKTS2D) return {};
-        const unsigned edge_bits = static_cast<unsigned>(__builtin_ctz(p_.edges));
+        unsigned edge_bits = static_cast<unsigned>(std::countr_zero(p_.edges));
         if(edge_bits < 6) return {};
-        const unsigned u_local_bits = edge_bits - 6; // u_bucket = u >> u_local_bits
-        const unsigned v_local_bits = edge_bits - 6;
-        const unsigned cap_2d = p_.edges / BKTS2D + p_.edges / BKTS2D / 8;
+        unsigned u_local_bits = edge_bits - 6; // u_bucket = u >> u_local_bits
+        unsigned v_local_bits = edge_bits - 6;
+        unsigned cap_2d = p_.edges / BKTS2D + p_.edges / BKTS2D / 8;
         if(static_cast<unsigned long long>(BKTS2D) * cap_2d * 8 > p_.edge_bytes) return {};
         // counts_b_ region: BKTS2D unsigned counts + 1 ull xor accumulator
         if(4ULL * BKTS2D + 8 > 4ULL * p_.buckets) return {}; // counts_b_ safety
@@ -146,15 +147,17 @@ public:
         Address xor_accum = counts_b_ + 4ULL * BKTS2D;
         Gen2dResult r; r.supported = true; r.buckets_2d = BKTS2D; r.cap_2d = cap_2d;
         r.vram_bytes = static_cast<unsigned long long>(BKTS2D) * cap_2d * 8;
+        // Keys copy: cuLaunchKernel args must not point to const data (MSVC).
+        c29s::Keys k = keys;
         unsigned mask = p_.edges - 1;
-        const unsigned blocks_per_sweep = p_.edges / 64 / 256;
+        unsigned blocks_per_sweep = p_.edges / 64 / 256;
         // ---- Pass 1: 2D generation ----
         checked(cuMemsetD32Async(counts_2d,0,BKTS2D+2,stream_),"gen2d clear 2d counts+accum");
         checked(cuMemsetD32Async(error_,0,1,stream_),"gen2d clear error");
         sync();
         auto t0 = std::chrono::steady_clock::now();
         for(unsigned ub=0;ub<U_BKTS;++ub) {
-            void* args[]={&keys[0],&keys[1],&keys[2],&keys[3],
+            void* args[]={&k[0],&k[1],&k[2],&k[3],
                           &mask,&p_.edges,&w_.edges,&counts_2d,&cap_2d,
                           &u_local_bits,&v_local_bits,&ub,&error_};
             checked(cuLaunchKernel(gen2d_sweep_,blocks_per_sweep,1,1,256,1,1,
@@ -181,7 +184,7 @@ public:
         sync();
         t0 = std::chrono::steady_clock::now();
         {unsigned begin=0,count=p_.edges;
-         void* args[]={&keys[0],&keys[1],&keys[2],&keys[3],
+         void* args[]={&k[0],&k[1],&k[2],&k[3],
                        &mask,&begin,&count,
                        &w_.edges,&counts_a_,&p_.capacity_a,&p_.local_bits,&error_};
          launch(generate_,(count/64+255)/256,args);}
