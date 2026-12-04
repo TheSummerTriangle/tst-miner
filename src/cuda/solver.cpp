@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <utility>
 
 namespace tst::cuda {
@@ -135,29 +136,86 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
     plan.host_bytes = 46ULL*plan.survivor_capacity + limits.max_solutions*sizeof(solver::Candidate);
     return plan;
 }
+namespace {
+struct Resources {
+    MemoryPlan plan{};
+    std::shared_ptr<CleanupStatus> cleanup = std::make_shared<CleanupStatus>();
+    std::unique_ptr<Session> session;
+    Buffer edges, alive, degrees, survivors, counter;
+    std::unique_ptr<Executor> executor;
+    ~Resources() {
+        // Executor must drain its stream under the owning context before buffers die.
+        if (executor) {
+            try { session->with_context([&] { executor.reset(); }); }
+            catch (...) { cleanup->failures.fetch_add(1); executor.reset(); }
+        }
+    }
+    void initialize(const MemoryPlan& p, const SolverOptions& options, std::shared_ptr<Driver> driver,
+                    const ExecutorFactory& factory, std::stop_token stop, solver::Statistics& stats) {
+        plan=p;
+        { Timer timer{stats.context_seconds};
+          session=std::make_unique<Session>(std::move(driver),options.ordinal,
+              AllocationPolicy{p.device_bytes,options.reserve_bytes},stop,cleanup); }
+        { Timer timer{stats.allocation_seconds};
+          edges=session->allocate(8ULL*p.edges,stop); alive=session->allocate(p.edges,stop);
+          degrees=session->allocate(4ULL*p.edges,stop);
+          survivors=session->allocate(12ULL*p.survivor_capacity,stop); counter=session->allocate(4,stop); }
+        { Timer timer{stats.initialization_seconds};
+          session->with_context([&] {
+              Workspace w{edges.address(),alive.address(),degrees.address(),survivors.address(),counter.address()};
+              executor=factory(w,p,cleanup);
+              if (!executor) throw Error(ErrorCode::driver,"CUDA executor factory returned null");
+          },stop); }
+    }
+};
+void check_cleanup(const std::shared_ptr<CleanupStatus>& cleanup) {
+    if (cleanup->failures.load())
+        throw Error(ErrorCode::driver,"CUDA cleanup failure; session discarded",cleanup->last_native_error.load());
+}
+}
 struct CudaSolver::Configuration {
     SolverOptions options;
     std::shared_ptr<Driver> driver;
     ExecutorFactory factory;
+    mutable std::mutex mutex;
+    mutable std::unique_ptr<Resources> resources;
+    Configuration(SolverOptions o,std::shared_ptr<Driver> d,ExecutorFactory f)
+        : options(o),driver(std::move(d)),factory(std::move(f)) {
+        if (std::getenv("TST_CUDA_NO_PERSISTENCE")) options.reuse_resources=false;
+    }
 };
 CudaSolver::CudaSolver() : CudaSolver(SolverOptions{}) {}
 CudaSolver::CudaSolver(const SolverOptions& options) : CudaSolver(options, {}, native_executor) {}
 CudaSolver::CudaSolver(const SolverOptions& options, std::shared_ptr<Driver> driver, ExecutorFactory factory)
-    : configuration_(std::make_shared<Configuration>(Configuration{options, std::move(driver), std::move(factory)})) {
+    : configuration_(std::make_shared<Configuration>(options, std::move(driver), std::move(factory))) {
     validate({10}, {}, options);
     if (!configuration_->factory) throw std::invalid_argument("CUDA executor factory required");
 }
 CudaSolver::~CudaSolver() = default;
+double CudaSolver::release_resources() const {
+    std::unique_lock lock(configuration_->mutex,std::try_to_lock);
+    if (!lock.owns_lock()) throw Error(ErrorCode::invalid_request,"CUDA solver is already executing");
+    const auto begin=Clock::now();
+    if (configuration_->resources) {
+        auto cleanup=configuration_->resources->cleanup;
+        configuration_->resources.reset(); check_cleanup(cleanup);
+    }
+    return std::chrono::duration<double>(Clock::now()-begin).count();
+}
 std::uint64_t CudaSolver::memory_required(solver::Graph graph, const solver::Limits& limits) const {
     return memory_plan(graph, limits, configuration_->options).total_bytes();
 }
 solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& limits, std::stop_token stop) const {
+    std::unique_lock lock(configuration_->mutex,std::try_to_lock);
+    if (!lock.owns_lock()) throw Error(ErrorCode::invalid_request,"CUDA solver is already executing");
+    auto& resources=configuration_->resources;
     const auto& options = configuration_->options;
     const auto plan = memory_plan(job.graph, limits, options);
     if (job.pre_pow.size() > c29s::max_pre_pow_bytes) throw std::invalid_argument("pre_pow exceeds verifier bound");
     solver::Result result;
     const auto begin = Clock::now();
     auto cleanup = std::make_shared<CleanupStatus>();
+    bool graph_began=false;
     try {
         Control control(limits, stop, result);
         control.check();
@@ -169,21 +227,25 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        auto driver = configuration_->driver ? configuration_->driver : native_driver();
-        {
-            Session session(driver, options.ordinal, {plan.device_bytes, options.reserve_bytes}, stop, cleanup);
-            session.with_context([&] {
-                auto edges = session.allocate(8ULL*plan.edges, stop);
-                auto alive = session.allocate(plan.edges, stop);
-                auto degrees = session.allocate(4ULL*plan.edges, stop);
-                auto survivors = session.allocate(12ULL*plan.survivor_capacity, stop);
-                auto counter = session.allocate(4, stop);
+        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity)) {
+            Timer timer{result.statistics.teardown_seconds};
+            auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
+        }
+        result.statistics.resources_reused=bool(resources);
+        if (!resources) {
+            resources=std::make_unique<Resources>(); cleanup=resources->cleanup;
+            auto driver = configuration_->driver ? configuration_->driver : native_driver();
+            resources->initialize(plan,options,std::move(driver),configuration_->factory,stop,result.statistics);
+        }
+        cleanup=resources->cleanup;
+        resources->session->with_context([&] {
+                if (resources->session->memory(stop).free_bytes < options.reserve_bytes)
+                    throw Error(ErrorCode::memory_limit,"Insufficient free VRAM reserve for next graph");
+                auto& executor=resources->executor;
+                { Timer timer{result.statistics.initialization_seconds}; graph_began=true; executor->begin_graph(); }
                 result.statistics.device_payload_bytes = plan.device_bytes;
                 result.statistics.host_payload_bytes = slots;
                 result.statistics.workspace_peak_bytes = plan.device_bytes + slots;
-                Workspace workspace{edges.address(), alive.address(), degrees.address(), survivors.address(), counter.address()};
-                auto executor = configuration_->factory(workspace, plan, cleanup);
-                if (!executor) throw Error(ErrorCode::driver, "CUDA executor factory returned null");
                 control.check();
                 const auto chunks = [&](auto operation) {
                     for (std::uint32_t base = 0; base < plan.edges;) {
@@ -246,17 +308,40 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                 }
                 control.check(); result.statistics.graphs_completed = 1;
             }, stop);
-        } // buffers/executor/primary context released before inspecting cleanup errors
     } catch (const Halt& halted) { result.status = halted.status; }
     catch (const Error& error) {
         if (error.code() == ErrorCode::cancelled) result.status = solver::Status::cancelled;
-        else throw;
+        else {
+            if (resources) { cleanup=resources->cleanup; resources.reset(); }
+            check_cleanup(cleanup); throw;
+        }
     } catch (const std::bad_alloc&) { result.status = solver::Status::memory_limit; }
-    if (cleanup->failures.load())
-        throw Error(ErrorCode::driver, "CUDA cleanup failure; session discarded", cleanup->last_native_error.load());
+    catch (...) {
+        if (resources) { cleanup=resources->cleanup; resources.reset(); }
+        check_cleanup(cleanup); throw;
+    }
+    if (graph_began && resources && resources->executor) {
+        const auto t=resources->executor->timings();
+        result.statistics.transfer_seconds=t.transfer_seconds;
+        result.statistics.synchronization_seconds=t.synchronization_seconds;
+        result.statistics.transfers=t.transfers; result.statistics.synchronizations=t.synchronizations;
+    }
+    // Partial/cancelled/failed graphs never leave reusable state behind.
+    if (resources && (!options.reuse_resources || result.status!=solver::Status::complete || stop.stop_requested())) {
+        Timer timer{result.statistics.teardown_seconds};
+        cleanup=resources->cleanup; resources.reset();
+    }
+    if (cleanup->failures.load() && resources) {
+        Timer timer{result.statistics.teardown_seconds}; resources.reset();
+    }
+    check_cleanup(cleanup);
     // Cancellation also invalidates any candidates found just before job replacement.
     if (stop.stop_requested()) result.status = solver::Status::cancelled;
     if (result.status == solver::Status::cancelled) {
+        if (resources) {
+            Timer timer{result.statistics.teardown_seconds};
+            cleanup=resources->cleanup; resources.reset(); check_cleanup(cleanup);
+        }
         result.candidates.clear(); result.statistics.graphs_completed = 0;
     }
     result.statistics.elapsed_seconds = std::chrono::duration<double>(Clock::now()-begin).count();

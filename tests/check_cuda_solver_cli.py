@@ -32,6 +32,8 @@ assert r['status'] == 'work_limit' and r['graphs_started'] == 0
 checks += 1
 for args in [
     ['--run', '--edge-bits', '29'], ['--run', '--edge-bits', '20'], ['--run', '--run'],
+    ['--plan', '--graphs', '0'], ['--plan', '--graphs', '129'],
+    ['--plan', '--graphs', '2', '--nonce', '4294967295'],
     ['--plan', '--run'], ['--seed', '1'], ['--plan', '--nonce', '4294967296'],
     ['--plan', '--memory-bytes', '-1'], ['--run', '--timeout-ms', '0'],
     ['--run', '--timeout-ms', '600001'], ['--run', '--trim-rounds', '0'],

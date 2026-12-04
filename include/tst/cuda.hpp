@@ -109,6 +109,8 @@ public:
     CudaSolver(const SolverOptions&, std::shared_ptr<Driver>,
         std::function<std::unique_ptr<Executor>(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>);
     ~CudaSolver();
+    // Drain/free cached resources and report cleanup errors; returns wall seconds.
+    double release_resources() const;
     std::string_view name() const noexcept override { return "cuda-dense-cuckaroo29s"; }
     std::uint64_t memory_required(solver::Graph, const solver::Limits&) const override;
     solver::Result solve(const solver::Job&, const solver::Limits& = {}, std::stop_token = {}) const override;

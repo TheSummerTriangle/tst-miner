@@ -42,6 +42,10 @@ struct Statistics {
     std::uint64_t workspace_peak_bytes = 0; // accounted payload, not RSS
     double elapsed_seconds = 0;
     // CUDA stage wall times include synchronization; payload excludes driver/JIT overhead.
+    double context_seconds = 0, allocation_seconds = 0, initialization_seconds = 0, teardown_seconds = 0;
+    double transfer_seconds = 0, synchronization_seconds = 0;
+    std::uint64_t transfers = 0, synchronizations = 0;
+    bool resources_reused = false;
     double generation_seconds = 0, trimming_seconds = 0, recovery_seconds = 0;
     double compaction_seconds = 0; // initial active-list construction, included in trimming
     double cpu_recovery_seconds = 0; // CPU allocation, adjacency construction and cycle search only

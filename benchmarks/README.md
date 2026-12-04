@@ -9,3 +9,8 @@ carries no power, energy, full-size throughput or cross-miner claim.
 See [CPU-SOLVER.md](../docs/CPU-SOLVER.md) for measurement boundaries and
 [the methodology](../docs/BENCHMARKS.md) before future comparisons. Keep raw private
 host information and credentials outside public artifacts.
+
+[phase2b4-synthetic-positive.txt](phase2b4-synthetic-positive.txt) is a full-size
+synthetic CUDA recovery (seed 0, nonce 41), independently verified against official
+Swap code. It is **not** the historical mainnet fixture. Provenance, limits and
+persistent-resource measurements: [CUDA-PERSISTENT.md](../docs/CUDA-PERSISTENT.md).

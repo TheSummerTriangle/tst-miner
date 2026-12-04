@@ -107,7 +107,7 @@ struct Harness {
     std::shared_ptr<FakeDriver> driver = std::make_shared<FakeDriver>();
     std::shared_ptr<Trace> trace = std::make_shared<Trace>();
     SolverOptions options{};
-    Harness() { driver->vram = {512ULL*1024*1024, 1024ULL*1024*1024}; options.reserve_bytes = 1024; options.chunk_edges = 256; }
+    Harness() { options.reuse_resources=false; driver->vram = {512ULL*1024*1024, 1024ULL*1024*1024}; options.reserve_bytes = 1024; options.chunk_edges = 256; }
     CudaSolver solver() {
         return CudaSolver(options, driver, [trace=trace](const Workspace&, const MemoryPlan& plan, auto cleanup) {
             return std::make_unique<EmulatedExecutor>(plan, trace, std::move(cleanup));
@@ -218,16 +218,67 @@ void cancellation_and_faults() {
         check(h.solver().solve(job).status == solver::Status::complete, "fresh session did not recover after failure"); h.clean();
     }
 }
+void persistent_resources() {
+    Harness h; h.options.reuse_resources=true;
+    auto gpu=h.solver();
+    auto a=solver::synthetic_job(0,18); a.identity.generation=1;
+    auto b=solver::synthetic_job(1,19); b.identity.generation=2;
+    const bool reuse=!std::getenv("TST_CUDA_NO_PERSISTENCE");
+    for (unsigned i=0;i<3;++i) {
+        const auto& job=i==1 ? b : a;
+        const auto r=gpu.solve(job);
+        check(r.status==solver::Status::complete && r.candidates==solver::CpuReferenceSolver{}.solve(job).candidates,
+              "reused emulated graph leaked identity/edge state");
+        check(r.statistics.resources_reused==(reuse && i>0),"resource reuse selection failed");
+    }
+    check(h.trace->created==(reuse ? 1u : 3u) && h.driver->allocations==(reuse ? 5 : 15),"persistent resource allocation count");
+    std::stop_source stale; stale.request_stop();
+    auto r=gpu.solve(b,{},stale.get_token());
+    check(r.status==solver::Status::cancelled && r.candidates.empty(),"cached pre-cancel emitted stale proof");
+    h.clean();
+    check(!gpu.solve(a).statistics.resources_reused,"pre-cancel cache was retained");
+    std::stop_source queued;
+    h.trace->hook=[&](auto stage) { if (stage=="count") queued.request_stop(); };
+    r=gpu.solve(b,{},queued.get_token());
+    check(r.status==solver::Status::cancelled && !r.statistics.graphs_completed && r.candidates.empty(),"queued cached cancellation failed");
+    h.trace->hook={}; h.clean();
+    r=gpu.solve(a);
+    check(r.status==solver::Status::complete && !r.statistics.resources_reused,"cancelled resource state was reused");
+    solver::Limits small; small.memory_bytes=1;
+    r=gpu.solve(b,small);
+    check(r.status==solver::Status::memory_limit && !r.statistics.graphs_started,"cached memory preflight bypassed"); h.clean();
+    check(gpu.solve(a).status==solver::Status::complete,"fresh graph failed after cached limit");
+    check(gpu.solve(solver::synthetic_job(0,0,{12})).status==solver::Status::complete,"resource resize failed");
+    gpu.release_resources(); h.clean();
+    h.trace->hook=[&](auto stage) {
+        if (stage=="generate") rejects(ErrorCode::invalid_request,[&] { gpu.solve(b); });
+    };
+    check(gpu.solve(a).status==solver::Status::complete,"single-worker serialization failed");
+    h.trace->hook={}; gpu.release_resources(); h.clean();
+    if (reuse) {
+        check(gpu.solve(a).status==solver::Status::complete,"cached cleanup-error setup failed");
+        h.trace->cleanup_error=true;
+        rejects(ErrorCode::driver,[&] { gpu.release_resources(); });
+        h.trace->cleanup_error=false; h.clean();
+        check(gpu.solve(a).status==solver::Status::complete,"fresh session failed after cached cleanup error");
+        gpu.release_resources(); h.clean();
+        h.trace->hook=[&](auto stage) { if (stage=="read") h.driver->pop_error=700; };
+        rejects(ErrorCode::driver,[&] { gpu.solve(a); });
+        h.trace->hook={}; h.driver->pop_error=0; h.clean();
+    }
+}
 // Exercise cancellation after completed generation or queued trimming work.
 class CancelNativeWork final : public Executor {
 public:
-    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, unsigned stage, bool& packed)
-        : inner_(std::move(inner)), stop_(stop), stage_(stage), packed_(packed) {}
+    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, unsigned stage, bool& packed, bool* armed=nullptr)
+        : inner_(std::move(inner)), stop_(stop), stage_(stage), packed_(packed), armed_(armed) {}
+    void begin_graph() override { inner_->begin_graph(); }
+    ExecutionTimings timings() const override { return inner_->timings(); }
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
-        inner_->generate(k,b,n); if (stage_ == 0) stop_.request_stop();
+        inner_->generate(k,b,n); if (armed() && stage_ == 0) stop_.request_stop();
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
-    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (stage_ == 1 || (stage_ == 3 && packed_)) stop_.request_stop(); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (armed() && (stage_ == 1 || (stage_ == 3 && packed_))) stop_.request_stop(); }
     void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); }
     void reset_counter() override { inner_->reset_counter(); }
     std::uint32_t counter() override { return inner_->counter(); }
@@ -236,7 +287,7 @@ public:
     void trim_round_done(std::uint32_t live, std::uint32_t chunk, std::stop_token stop) override {
         bool packs = inner_->compaction_work(live) != 0;
         inner_->trim_round_done(live,chunk,stop);
-        if (packs) { packed_=true; if(stage_==2) stop_.request_stop(); }
+        if (packs) { packed_=true; if(armed() && stage_==2) stop_.request_stop(); }
     }
     void read(std::span<algorithm::Survivor> output) override { inner_->read(output); }
 private:
@@ -244,6 +295,8 @@ private:
     std::stop_source& stop_;
     unsigned stage_;
     bool& packed_;
+    bool* armed_;
+    bool armed() const { return !armed_ || *armed_; }
 };
 // Inspect exact survivor IDs/endpoints after every native partition, before
 // CPU cycle recovery can hide a classification error on an acyclic component.
@@ -254,6 +307,10 @@ public:
         if (plan.edges > 4096 || plan.survivor_capacity < plan.edges)
             throw std::runtime_error("differential test requires bounded complete survivor storage");
     }
+    void begin_graph() override {
+        inner_->begin_graph(); std::fill(alive_.begin(),alive_.end(),1); filtering_=false; side_=0;
+    }
+    ExecutionTimings timings() const override { return inner_->timings(); }
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
         inner_->generate(k,b,n);
         for (auto i=b;i<b+n;i+=64)
@@ -317,7 +374,7 @@ void native_reduced(int ordinal) {
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
-    for (unsigned seed : {0u, 1u}) for (auto bits : {10u, 12u}) {
+    for (auto bits : {10u, 12u}) for (unsigned seed : {0u, 1u}) {
         auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;
         const auto result = gpu.solve(job, limits, stop.get_token());
@@ -325,6 +382,8 @@ void native_reduced(int ordinal) {
         check(result.status == solver::Status::complete && result.statistics.graphs_completed == 1,
               "native reduced did not complete within bounds/deadline");
         check(result.candidates == reference.candidates, "native reduced result differs from CPU reference");
+        check(result.statistics.resources_reused==(seed==1 && !std::getenv("TST_CUDA_NO_PERSISTENCE")),
+              "native resource reuse/resize selection failed");
         if (bits == 10 && seed == 0) check(!result.candidates.empty(), "native reduced known positive missed");
         for (const auto& c : result.candidates) {
             const auto code = bits == 10 ? tst_reduced_verify10(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data())
@@ -332,6 +391,7 @@ void native_reduced(int ordinal) {
             check(code == 0 && solver::validate_candidate(job,c) == c29s::Error::ok, "native reduced oracle rejected proof");
         }
     }
+    gpu.release_resources();
     auto cleanup = std::make_shared<CleanupStatus>();
     auto driver = native_driver();
     {
@@ -354,6 +414,30 @@ void native_reduced(int ordinal) {
         check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
               cancelled.statistics.edges_generated==(stage ? 1024 : std::min(1024u, options.chunk_edges)) && cancelled.statistics.graphs_completed==0,
               "native stale cancellation did not discard generated work");
+        auto fresh=cancellable.solve(solver::synthetic_job(0,18));
+        check(fresh.status==solver::Status::complete && !fresh.candidates.empty() && !fresh.statistics.resources_reused,
+              "native state survived cancellation or fresh positive failed");
+        cancellable.release_resources();
+    }
+    {
+        std::stop_source stale;
+        bool packed=false,armed=false;
+        CudaSolver cached(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
+            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,1,packed,&armed);
+        });
+        auto job=solver::synthetic_job(0,18);
+        check(cached.solve(job).status==solver::Status::complete,"native cache warmup failed");
+        armed=true; job.identity.generation=99; job.nonce=19;
+        const auto cancelled=cached.solve(job,{},stale.get_token());
+        check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
+              !cancelled.statistics.graphs_completed &&
+              cancelled.statistics.resources_reused==!std::getenv("TST_CUDA_NO_PERSISTENCE"),
+              "queued reused native graph leaked stale state");
+        armed=false; job.nonce=18;
+        const auto fresh=cached.solve(job);
+        check(fresh.status==solver::Status::complete && !fresh.statistics.resources_reused && !fresh.candidates.empty() &&
+              fresh.candidates.front().identity==job.identity,"fresh native graph failed after reused cancellation");
+        cached.release_resources();
     }
     deadline.request_stop();
     std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
@@ -370,7 +454,7 @@ int main(int argc, char** argv) {
             if (ordinal > 0x7fffffffu) throw std::invalid_argument("device ordinal too large");
             native_reduced(static_cast<int>(ordinal)); return 0;
         }
-        generation(); solutions(); bounds(); cancellation_and_faults();
+        generation(); solutions(); bounds(); cancellation_and_faults(); persistent_resources();
         std::cout << checks << " CUDA solver CPU/emulation assertions passed; no native CUDA/mainnet validation\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

@@ -7,6 +7,7 @@
 
 namespace tst::cuda {
 struct SolverOptions {
+    bool reuse_resources = true; // set false for per-graph allocation/control
     int ordinal = 0;
     unsigned trim_rounds = 64; // each round trims both partitions
     std::uint32_t survivor_capacity = 262144;
@@ -23,9 +24,16 @@ struct Workspace { Address edges, alive, degrees, survivors, counter; };
 // Operations are context-bound and operate only inside Workspace. Native trimming
 // may enqueue a bounded batch on one stream; counter and destruction drain it.
 // A CPU test executor is an emulator, never a fallback for native GPU execution.
+struct ExecutionTimings {
+    double transfer_seconds = 0, synchronization_seconds = 0;
+    std::uint64_t transfers = 0, synchronizations = 0;
+};
 class Executor {
 public:
     virtual ~Executor() = default;
+    // Called on every graph, with no old work allowed to affect new state.
+    virtual void begin_graph() {}
+    virtual ExecutionTimings timings() const { return {}; }
     virtual void generate(const c29s::Keys&, std::uint32_t begin, std::uint32_t count) = 0;
     virtual void clear_degrees(std::uint32_t begin, std::uint32_t count) = 0;
     virtual void count_degrees(unsigned side, std::uint32_t begin, std::uint32_t count) = 0;

@@ -22,11 +22,12 @@ void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
+                 "  [--graphs N] [--stop-after-proof]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
-                 "Explicit offline synthetic work only, one graph, no network or CPU fallback.\n"
+                 "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
                  "--plan queries no driver. Execution accepts bits 6..14, or 29 with\n"
-                 "--allow-full-size and explicit sufficient budgets. Maximum timeout 600000 ms.\n"
+                 "--allow-full-size and explicit sufficient budgets. Maximum batch timeout 600000 ms; work/memory limits are per graph.\n"
                  "Hardware is unverified. Reduced proofs are not mainnet validation.\n"
                  "Exit: 0 complete/plan, 1 backend error, 2 bad arguments, 3 bounded partial.\n";
 }
@@ -35,17 +36,17 @@ int main(int argc, char** argv) {
     using namespace tst;
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
-        bool run = false, plan_only = false, full = false;
+        bool run = false, plan_only = false, full = false, stop_after_proof = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
-            if (name == "--run" || name == "--plan" || name == "--allow-full-size") {
-                bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : full;
+            if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof") {
+                bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : stop_after_proof;
                 if (flag) throw std::invalid_argument("duplicate flag"); flag = true; continue;
             }
             if (name != "--seed" && name != "--nonce" && name != "--edge-bits" && name != "--device" &&
                 name != "--memory-bytes" && name != "--work-steps" && name != "--max-solutions" &&
-                name != "--trim-rounds" && name != "--survivors" && name != "--timeout-ms")
+                name != "--trim-rounds" && name != "--survivors" && name != "--timeout-ms" && name != "--graphs")
                 throw std::invalid_argument("unknown option");
             if (++i == argc) throw std::invalid_argument("missing argument");
             if (!arguments.emplace(name, number(argv[i])).second) throw std::invalid_argument("duplicate option");
@@ -63,6 +64,9 @@ int main(int argc, char** argv) {
         if (bits < 6 || (bits > 14 && bits != 29)) throw std::invalid_argument("bits must be 6..14 or 29");
         if (run && bits == 29 && !full) throw std::invalid_argument("29-bit execution requires --allow-full-size");
         const auto nonce = small("--nonce", 0, 0xffffffffULL);
+        const auto graphs=small("--graphs",1,128);
+        if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
+            throw std::invalid_argument("invalid graph count or nonce range");
         cuda::SolverOptions options;
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
         options.trim_rounds = small("--trim-rounds", 64, 256);
@@ -86,33 +90,74 @@ int main(int argc, char** argv) {
             condition.wait_for(lock, timer_stop, std::chrono::milliseconds(timeout), [] { return false; });
             if (!timer_stop.stop_requested()) stop.request_stop();
         });
+        using Clock=std::chrono::steady_clock;
+        const auto batch_begin=Clock::now();
         cuda::CudaSolver gpu(options);
-        const auto result = gpu.solve(solver::synthetic_job(get("--seed", 0), nonce, {bits}), limits, stop.get_token());
-        deadline.request_stop();
-        const auto& s = result.statistics;
-        std::cout << std::setprecision(12) << "{\"backend\":\"" << gpu.name()
-                  << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
-                  << ",\"status\":\"" << solver::describe(result.status) << "\",\"graphs_started\":" << s.graphs_started
-                  << ",\"graphs_completed\":" << s.graphs_completed << ",\"edges_generated\":" << s.edges_generated
-                  << ",\"work_steps\":" << s.work_steps << ",\"elapsed_seconds\":" << s.elapsed_seconds
-                  << ",\"generation_seconds\":" << s.generation_seconds << ",\"trimming_seconds\":" << s.trimming_seconds
-                  << ",\"recovery_seconds\":" << s.recovery_seconds
-                  << ",\"compaction_seconds\":" << s.compaction_seconds
-                  << ",\"cpu_recovery_seconds\":" << s.cpu_recovery_seconds << ",\"graphs_per_second\":"
-                  << (s.elapsed_seconds > 0 ? static_cast<double>(s.graphs_completed)/s.elapsed_seconds : 0)
-                  << ",\"device_payload_bytes\":" << s.device_payload_bytes << ",\"host_payload_bytes\":" << s.host_payload_bytes
-                  << ",\"workspace_peak_bytes\":" << s.workspace_peak_bytes << ",\"survivors\":" << s.survivors
-                  << ",\"trim_passes\":" << s.trim_passes << ",\"candidates\":[";
-        for (std::size_t i = 0; i < result.candidates.size(); ++i) {
-            if (i) std::cout << ',';
-            const auto& candidate = result.candidates[i];
-            std::cout << "{\"job_id\":" << candidate.identity.job_id << ",\"generation\":" << candidate.identity.generation
-                      << ",\"nonce\":" << candidate.nonce << ",\"edges\":[";
-            for (unsigned j = 0; j < 32; ++j) { if (j) std::cout << ','; std::cout << candidate.edges[j]; }
-            std::cout << "]}";
+        unsigned completed=0,processed=0,candidates=0,steady_completed=0;
+        double cold=0,steady=0,steady_trim=0;
+        int exit_code=0;
+        for (unsigned index=0;index<graphs;++index) {
+            auto job=solver::synthetic_job(get("--seed",0),nonce+index,{bits});
+            job.identity.generation=index;
+            auto result=gpu.solve(job,limits,stop.get_token());
+            if (graphs==1) {
+                const auto cleanup=gpu.release_resources();
+                result.statistics.teardown_seconds+=cleanup; result.statistics.elapsed_seconds+=cleanup;
+            }
+            ++processed;
+            completed+=static_cast<unsigned>(result.statistics.graphs_completed);
+            candidates+=static_cast<unsigned>(result.candidates.size());
+            if (!index) cold=result.statistics.elapsed_seconds-result.statistics.teardown_seconds;
+            else if (result.status==solver::Status::complete) {
+                steady+=result.statistics.elapsed_seconds; steady_trim+=result.statistics.trimming_seconds;
+                ++steady_completed;
+            }
+            const auto& s = result.statistics;
+            std::cout << std::setprecision(12) << "{\"backend\":\"" << gpu.name()
+                      << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
+                      << ",\"graph_index\":" << index << ",\"seed\":" << get("--seed",0) << ",\"nonce\":" << job.nonce
+                      << ",\"pre_pow\":\"" << c29s::hex(job.pre_pow) << "\",\"status\":\"" << solver::describe(result.status) << "\",\"graphs_started\":" << s.graphs_started
+                      << ",\"graphs_completed\":" << s.graphs_completed << ",\"edges_generated\":" << s.edges_generated
+                      << ",\"work_steps\":" << s.work_steps << ",\"elapsed_seconds\":" << s.elapsed_seconds
+                      << ",\"resources_reused\":" << (s.resources_reused ? "true" : "false")
+                      << ",\"context_seconds\":" << s.context_seconds << ",\"allocation_seconds\":" << s.allocation_seconds
+                      << ",\"initialization_seconds\":" << s.initialization_seconds << ",\"teardown_seconds\":" << s.teardown_seconds
+                      << ",\"transfer_seconds\":" << s.transfer_seconds << ",\"synchronization_seconds\":" << s.synchronization_seconds
+                      << ",\"transfers\":" << s.transfers << ",\"synchronizations\":" << s.synchronizations
+                      << ",\"generation_seconds\":" << s.generation_seconds << ",\"trimming_seconds\":" << s.trimming_seconds
+                      << ",\"recovery_seconds\":" << s.recovery_seconds
+                      << ",\"compaction_seconds\":" << s.compaction_seconds
+                      << ",\"cpu_recovery_seconds\":" << s.cpu_recovery_seconds << ",\"graphs_per_second\":"
+                      << (s.elapsed_seconds > 0 ? static_cast<double>(s.graphs_completed)/s.elapsed_seconds : 0)
+                      << ",\"device_payload_bytes\":" << s.device_payload_bytes << ",\"host_payload_bytes\":" << s.host_payload_bytes
+                      << ",\"workspace_peak_bytes\":" << s.workspace_peak_bytes << ",\"survivors\":" << s.survivors
+                      << ",\"trim_passes\":" << s.trim_passes << ",\"candidates\":[";
+            for (std::size_t i = 0; i < result.candidates.size(); ++i) {
+                if (i) std::cout << ',';
+                const auto& candidate = result.candidates[i];
+                std::cout << "{\"job_id\":" << candidate.identity.job_id << ",\"generation\":" << candidate.identity.generation
+                          << ",\"nonce\":" << candidate.nonce << ",\"edges\":[";
+                for (unsigned j = 0; j < 32; ++j) { if (j) std::cout << ','; std::cout << candidate.edges[j]; }
+                std::cout << "]}";
+            }
+            std::cout << "]}\n";
+            std::cout.flush();
+            if (result.status!=solver::Status::complete) { exit_code=3; break; }
+            if (stop_after_proof && !result.candidates.empty()) break;
         }
-        std::cout << "]}\n";
-        return result.status == solver::Status::complete ? 0 : 3;
+        const auto final_cleanup=gpu.release_resources();
+        deadline.request_stop();
+        const auto wall=std::chrono::duration<double>(Clock::now()-batch_begin).count();
+        if (graphs>1) std::cout << "{\"batch_summary\":true,\"synthetic\":true,\"requested_graphs\":" << graphs
+            << ",\"processed_graphs\":" << processed << ",\"graphs_completed\":" << completed
+            << ",\"candidates\":" << candidates << ",\"cold_start_seconds\":" << cold
+            << ",\"steady_graphs_completed\":" << steady_completed
+            << ",\"steady_graph_seconds\":" << (steady_completed ? steady/steady_completed : 0)
+            << ",\"steady_trimming_seconds\":" << (steady_completed ? steady_trim/steady_completed : 0)
+            << ",\"steady_graphs_per_second\":" << (steady ? steady_completed/steady : 0)
+            << ",\"final_cleanup_seconds\":" << final_cleanup << ",\"batch_wall_seconds\":" << wall
+            << ",\"batch_graphs_per_second\":" << (wall ? completed/wall : 0) << "}\n";
+        return exit_code;
     } catch (const std::invalid_argument& error) { std::cerr << error.what() << '\n'; return 2; }
     catch (const cuda::Error& error) {
         std::cerr << cuda::describe(error.code()) << ": " << error.what() << " native=" << error.native_code() << '\n'; return 1;

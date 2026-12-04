@@ -136,8 +136,9 @@ void arithmetic() {
     rejects([] { parse_proof("1,"); });
     rejects([] { parse_proof("1,,2"); });
 }
-int positive_fixture(const char* filename) {
+int positive_fixture(const char* filename, bool synthetic=false) {
     std::ifstream in(filename);
+    if (!in && synthetic) throw std::runtime_error("synthetic proof file missing");
     if (!in) { std::cout << "BLOCKED: no authoritative full-size positive proof fixture; consensus compatibility NOT established\n"; return 77; }
     std::string pre_pow, nonce, edges, difficulty;
     if (!std::getline(in, pre_pow) || !std::getline(in, nonce) || !std::getline(in, edges) || !std::getline(in, difficulty))
@@ -151,7 +152,7 @@ int positive_fixture(const char* filename) {
     auto bad = fixed; bad[0] ^= 1; check(!verify(bytes, n, bad), "mutated cycle accepted");
     check(verify(bytes, n, fixed, parse_difficulty("340282366920938463463374607431768211455")).error == Error::insufficient_difficulty,
           "impossible target accepted");
-    std::cout << "Authoritative positive fixture and mutations passed: " << checks << " assertions\n";
+    std::cout << (synthetic ? "Synthetic full-size proof verified against official Swap code; historical fixture gate OPEN: " : "Authoritative positive fixture and mutations passed: ") << checks << " assertions\n";
     return 0;
 }
 }
@@ -166,6 +167,7 @@ int main(int argc, char** argv) {
             Hash digest{}; std::copy(bytes.begin(), bytes.end(), digest.begin());
             std::cout << meets_difficulty(digest, parse_difficulty(argv[3])) << '\n'; return 0;
         }
+        if (argc == 3 && std::string_view(argv[1]) == "--synthetic-proof") return positive_fixture(argv[2],true);
         if (argc == 3 && std::string_view(argv[1]) == "--positive-fixture") return positive_fixture(argv[2]);
         primitives(); encodings(); topology(); arithmetic();
         std::cout << "PASS: " << checks << " assertions; positive proof gate is a separate test\n";

@@ -60,15 +60,18 @@
 
 ## Current checkpoint
 
-Phase 2B.3 complete on phase2b/cuda-locality, worktree TST-Miner-cuda-locality,
-based on accepted a05bd02. Dense degree counting is the measured dominant early
-phase. One global two-bit locality candidate implemented, validated and rejected
-as default: median trim 1.0066736 -> 1.0544329 s; full graph 1.5418413 ->
-1.5708019 s; throughput 0.6485752 -> 0.6366175 G/s; sampled VRAM 6856 MiB both.
-Exact-degree control, batching and compaction remain default; candidate opt-in
-TST_CUDA_LOCALITY_BITS=1 on SM 8.6. See docs/CUDA-LOCALITY.md.
-1228 host/emulated and 209 native assertions pass on both paths; exact partition
-survivor differentials, cancellation and four focused sanitizers pass. Prior
-receipts retained. Mainnet fixture/full-size positive recovery/consensus/stability/
-release gates remain open. Atlas offline; no mining, merge, restart, system or
-Vega changes. Commit/push and stop; no further optimization authorized.
+Phase 2B.4 complete on phase2b/cuda-persistent, worktree TST-Miner-cuda-persistent,
+based on accepted 0e2d6b6. GPU resources persist across successful same-size graphs;
+TST_CUDA_NO_PERSISTENCE=1 retains per-graph control. Two-bit counting stays disabled.
+Three alternating three-graph pairs: median steady control/persistent throughput
+0.6382646 / 0.8108099 G/s; graph 1.5667484 / 1.2333347 s; trimming 1.0421594 /
+1.0290947 s; sampled VRAM 6856 MiB both. Cold-start improvement not established.
+Bounded seed-0 offline batch stopped after 39 complete graphs, nonces 3..41;
+one full-size 32-edge proof at nonce 41 independently passes official Swap code.
+Retained synthetic artifact is NOT the historical mainnet fixture; see
+benchmarks/phase2b4-synthetic-positive.txt and docs/CUDA-PERSISTENT.md.
+1270 host and 220 native assertions pass; four focused sanitizers pass. Cache
+reset/resize, stale/queued cancellation, cleanup errors and budget gates retained.
+No solver limits hit in proof batch. Historical fixture/consensus/stability/release
+gates remain open. Atlas offline; no mining, merge, restart, system or Vega changes.
+Commit/push and stop; no further optimization authorized.

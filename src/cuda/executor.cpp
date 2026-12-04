@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <array>
+#include <chrono>
 #include "tst_cuda_ptx.hpp"
 
 namespace tst::cuda {
@@ -16,6 +17,12 @@ void checked(CUresult result, const char* operation) {
     auto code = result == CUDA_ERROR_OUT_OF_MEMORY ? ErrorCode::memory_limit : ErrorCode::driver;
     throw Error(code, std::string(operation) + ": " + (name ? name : "CUDA error"), static_cast<int>(result));
 }
+using Clock = std::chrono::steady_clock;
+struct WallTimer {
+    double& seconds;
+    Clock::time_point start=Clock::now();
+    ~WallTimer() { seconds+=std::chrono::duration<double>(Clock::now()-start).count(); }
+};
 class NativeExecutor final : public Executor {
 public:
     NativeExecutor(const Workspace& workspace, const MemoryPlan& plan, std::shared_ptr<CleanupStatus> cleanup)
@@ -59,6 +66,13 @@ public:
         } catch (...) { close(); throw; }
     }
     ~NativeExecutor() override { close(); }
+    void begin_graph() override {
+        timings_={};
+        sync(); // drain before changing buffer interpretation or graph identity
+        active_=false; filtering_=false; active_count_=0; side_=0; ids_=0; output_=0;
+        calls_={}; samples_={}; milliseconds_={}; sampling_=false;
+    }
+    ExecutionTimings timings() const override { return timings_; }
     void generate(const c29s::Keys& input, std::uint32_t begin, std::uint32_t count) override {
         range(begin, count);
         if (begin%64 || count%64) throw Error(ErrorCode::invalid_request, "Unaligned CUDA block generation");
@@ -110,7 +124,8 @@ public:
         sync(); // non-blocking stream must finish before the pageable host copy
         std::uint32_t count = 0;
         // Synchronous copy into ordinary pageable host memory; no pinned allocations.
-        checked(cuMemcpyDtoH(&count, w_.counter, sizeof(count)), "cuMemcpyDtoH counter");
+        { WallTimer timer{timings_.transfer_seconds}; ++timings_.transfers;
+          checked(cuMemcpyDtoH(&count, w_.counter, sizeof(count)), "cuMemcpyDtoH counter"); }
         if (filtering_) {
             filtering_ = false;
             if (count > active_count_) throw Error(ErrorCode::driver, "Active filter overflow");
@@ -147,14 +162,17 @@ public:
         }
         auto packed=counter();
         if (packed!=live || packed>capacity) throw Error(ErrorCode::driver,"Active pack population mismatch");
-        checked(cuMemcpyDtoDAsync(w_.alive,w_.degrees,4ULL*packed,stream_),"copy active IDs"); sync();
+        { WallTimer timer{timings_.transfer_seconds}; ++timings_.transfers;
+          checked(cuMemcpyDtoDAsync(w_.alive,w_.degrees,4ULL*packed,stream_),"copy active IDs"); }
+        sync();
         ids_=w_.alive; output_=w_.alive+plan_.edges/2;
         active_count_=packed; active_=true; side_=0;
     }
     void read(std::span<algorithm::Survivor> records) override {
         if (records.size() > plan_.survivor_capacity)
             throw Error(ErrorCode::invalid_request, "Survivor copy exceeds allocation");
-        checked(cuMemcpyDtoH(records.data(), w_.survivors, records.size_bytes()), "cuMemcpyDtoH survivors");
+        { WallTimer timer{timings_.transfer_seconds}; ++timings_.transfers;
+          checked(cuMemcpyDtoH(records.data(), w_.survivors, records.size_bytes()), "cuMemcpyDtoH survivors"); }
     }
 private:
     void active_op(CUfunction function, unsigned side, unsigned begin, unsigned count) {
@@ -192,6 +210,7 @@ private:
         if (side > 1) throw Error(ErrorCode::invalid_request, "Invalid graph partition");
     }
     void sync() {
+        WallTimer timer{timings_.synchronization_seconds}; ++timings_.synchronizations;
         checked(cuStreamSynchronize(stream_), "cuStreamSynchronize"); pending_ = 0;
     }
     void trim_submitted() {
@@ -231,6 +250,7 @@ private:
     CUevent start_ = nullptr, end_ = nullptr;
     std::array<unsigned,3> calls_{}, samples_{};
     std::array<double,3> milliseconds_{};
+    ExecutionTimings timings_{};
     Workspace w_;
     MemoryPlan plan_;
     std::shared_ptr<CleanupStatus> cleanup_;
