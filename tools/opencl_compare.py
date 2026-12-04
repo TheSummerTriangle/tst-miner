@@ -9,6 +9,7 @@ The existing supervisor enforces identity, thermal and duration limits per arm.
 --early-trim compares the accepted batched control with odd-stride execution and
 requires the independent fan controller for both paths.
 --hash-batch instead compares batched early trimming with merged hash dispatches.
+--kernel-efficiency compares that hash-batched control with full-pass trimming.
 """
 import argparse
 import hashlib
@@ -57,22 +58,26 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--early-trim', action='store_true', help='compare batched control with early trimming; require independent fan')
     parser.add_argument('--hash-batch', action='store_true', help='compare batched early trimming with merged hash dispatches; require independent fan')
+    parser.add_argument('--kernel-efficiency', action='store_true', help='compare hash-batched early trimming with full-pass trim dispatches; require independent fan')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    if args.early_trim and args.hash_batch:
+    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency))>1:
         parser.error('select one comparison')
     output = Path(args.output)
     if output.exists() and not args.resume:
         parser.error('output already exists; use --resume to preserve completed arms')
     receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
-                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
     if args.hash_batch:
         receipt['control_flags']=['--batched','--early-trim']
         receipt['optimized_flags']=['--batched','--early-trim','--hash-batch']
+    if args.kernel_efficiency:
+        receipt['control_flags']=['--batched','--early-trim','--hash-batch']
+        receipt['optimized_flags']=receipt['control_flags']+['--kernel-efficiency']
     if args.resume:
         previous=json.loads(output.read_text())
-        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','sequence','warmup_nonces','measured_nonces')):
+        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','sequence','warmup_nonces','measured_nonces')):
             parser.error('resume configuration/binary mismatch')
         receipt=previous
     for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
@@ -94,11 +99,12 @@ def main():
                        args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29', '--allow-full-size',
                        '--memory-bytes', '8589934592', '--work-steps', '1099511627776', '--max-solutions', '64',
                        '--timeout-ms', '80000', '--graphs', '3', '--nonce', '40']
-            if args.early_trim or args.hash_batch:
+            if args.early_trim or args.hash_batch or args.kernel_efficiency:
                 command.insert(command.index('--seconds'),'--require-fan')
                 command.append('--batched')
-                if args.hash_batch or mode=='batched':command.append('--early-trim')
-                if args.hash_batch and mode=='batched':command.append('--hash-batch')
+                if args.hash_batch or args.kernel_efficiency or mode=='batched':command.append('--early-trim')
+                if args.kernel_efficiency or (args.hash_batch and mode=='batched'):command.append('--hash-batch')
+                if args.kernel_efficiency and mode=='batched':command.append('--kernel-efficiency')
             elif mode == 'batched':
                 command.append('--batched')
             reclaim_wait=wait_for_vram(args.pci_bus)

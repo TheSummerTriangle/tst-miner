@@ -48,6 +48,21 @@ class FanTests(unittest.TestCase):
             (hwmon/'pwm1_enable').write_text('1');(hwmon/'fan1_input').write_text('0')
             with self.assertRaises(RuntimeError):supervisor.validate_fan(pci,hwmon,root,100)
 
+    def test_optional_activity(self):
+        with tempfile.TemporaryDirectory() as d:
+            device=Path(d);hwmon=device/'hwmon';hwmon.mkdir()
+            (hwmon/'freq1_input').write_text('1234000000')
+            (hwmon/'freq2_input').write_text('800000000')
+            (device/'gpu_busy_percent').write_text('72')
+            values=supervisor.read_activity(device,hwmon)
+            self.assertEqual(values,dict(gpu_clock_mhz=1234.0,memory_clock_mhz=800.0,
+                                        gpu_busy_percent=72,memory_busy_percent=None))
+            for bad in ('invalid','-1','101'):
+                (device/'gpu_busy_percent').write_text(bad)
+                self.assertIsNone(supervisor.read_activity(device,hwmon)['gpu_busy_percent'])
+            (hwmon/'freq1_input').unlink()
+            self.assertIsNone(supervisor.read_activity(device,hwmon)['gpu_clock_mhz'])
+
     def test_restore_respects_ownership(self):
         with tempfile.TemporaryDirectory() as d:
             import json

@@ -155,11 +155,13 @@ struct SolverOptions {
     bool reuse_resources = true;
     bool batched = false; // opt-in Phase 3C.1 execution; original path is control
     bool trim_split_diagnostic = false; // first 8 passes only; reuse recovery scratch
+    bool kernel_efficiency = false; // Phase 3C.4, one bounded full-pass trim dispatch
     bool hash_batch = false; // Phase 3C.3, merge eight bounded generation/recovery chunks
     bool early_trim = false; // Phase 3C.2, odd strides for GCN5 scatter locality
     std::uint32_t diagnostic_bucket_capacity = 0; // fault injection only; zero retains planned capacities
     bool profiling = false; // optional event timestamps, no additional device buffers
     std::function<void(const ExecutionProfile&)> profile_observer;
+    std::function<void(unsigned)> trim_dispatch_observer; // diagnostics: first fused trim dispatch enqueued in each pass
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
 };
 

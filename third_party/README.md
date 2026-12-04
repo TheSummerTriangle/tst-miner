@@ -210,3 +210,12 @@ admitted kernels. The retained implementation does not modify
 comparison additions are original GPL-3.0-or-later project code. No new upstream
 file or dependency is imported; the Phase 3B per-file GPL election and notices
 remain. [Execution receipt](../docs/AMD-HASH-BATCHING.md).
+
+## Phase 3C.4 AMD kernel efficiency
+
+The retained `src/opencl/solver.cpp` change is original host scheduling code
+around the already admitted kernels. Kernel-level experiments were rejected and
+removed; `src/opencl/kernels.cl` is unchanged from `7f1aaea`. API, CLI, focused
+test and read-only telemetry additions are original GPL-3.0-or-later project
+code. No new upstream file or dependency is admitted or imported; existing
+license elections and notices remain. [Execution receipt](../docs/AMD-KERNEL-EFFICIENCY.md).

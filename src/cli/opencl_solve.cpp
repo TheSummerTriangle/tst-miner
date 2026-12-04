@@ -26,13 +26,14 @@ void help() {
     std::cout << "Usage: tst-opencl-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] --pci-bus DDDD:BB:DD.F [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--graphs N] [--stop-after-proof] [--profile] [--batched] [--trim-split] [--early-trim] [--hash-batch]\n"
+                 "  [--graphs N] [--stop-after-proof] [--profile] [--batched] [--trim-split] [--early-trim] [--hash-batch] [--kernel-efficiency]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network.\n"
                  "--plan queries no driver. Execution accepts bits 6..14, or 29 with\n"
                  "--allow-full-size and explicit sufficient budgets.\n"
                  "--hash-batch requires --batched --early-trim; retains the eight-chunk work bound.\n"
+                 "--kernel-efficiency additionally requires --hash-batch; checks each full trim pass (up to 32768 buckets).\n"
                  "Exit: 0 complete/plan, 1 backend error, 2 bad arguments, 3 bounded partial.\n";
 }
 }
@@ -43,12 +44,12 @@ int main(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool run = false, plan_only = false, full = false, stop_after_proof = false;
         std::string pci_bus;
-        bool profile=false,batched=false,split=false,early=false,hash_batch=false;
+        bool profile=false,batched=false,split=false,early=false,hash_batch=false,efficiency=false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
-            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch") {
-                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : hash_batch;
+            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch" || name=="--kernel-efficiency") {
+                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : name=="--hash-batch" ? hash_batch : efficiency;
                 if(flag) throw std::invalid_argument("duplicate execution flag");
                 flag=true;continue;
             }
@@ -103,7 +104,7 @@ int main(int argc, char** argv) {
 
         opencl::SolverOptions opts;
         opts.ordinal = device;
-        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;
+        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;opts.kernel_efficiency=efficiency;
         opencl::ExecutionProfile execution;
         opts.profile_observer=[&](const auto& p){execution=p;};
         opts.pci_bus_id = pci_bus;
@@ -171,7 +172,7 @@ int main(int argc, char** argv) {
                       << " allocation_s=" << s.allocation_seconds
                       << " initialization_s=" << s.initialization_seconds
                       << " synchronizations=" << s.synchronizations
-                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch
+                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency
                       << " kernel_dispatches=" << execution.kernel_dispatches
                       << " finish_calls=" << execution.finish_calls
                       << " blocking_reads=" << execution.blocking_reads
@@ -182,7 +183,7 @@ int main(int argc, char** argv) {
 
             if(profile) {
                 static constexpr const char* names[]={"generate","trim","gather","hash","recover","fill","read","trim_classify","trim_filter"};
-                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch
+                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency
                           << " kernel_dispatches=" << execution.kernel_dispatches
                           << " fill_commands=" << execution.fill_commands
                           << " blocking_reads=" << execution.blocking_reads

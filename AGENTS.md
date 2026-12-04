@@ -26,10 +26,10 @@
 - Bind node RPC, control APIs and pool services to localhost by default. LAN
   access is opt-in to a selected interface with worker access controls; never
   silently open a firewall, enable UPnP or expose an administration endpoint.
-- GPU discovery and monitoring are read-only. Phases 3C.2–3C.3 explicitly authorize
+- GPU discovery and monitoring are read-only. Phases 3C.2–3C.4 explicitly authorize
   bounded provisional offline solver execution on the PCI-identified Vega 64,
   including kernel development; no live mining is authorized.
-  The independent Vega 64 fan controller is explicitly authorized for Phases 3C.2–3C.3.
+  The independent Vega 64 fan controller is explicitly authorized for Phases 3C.2–3C.4.
   Other clock, voltage, fan and power-limit changes need
   explicit hardware-control consent, bounded settings and restoration.
 - Preserve existing host safety protections and other workloads. Hardware listed
@@ -64,31 +64,31 @@
 
 ## Current checkpoint
 
-Phase 3C.3 complete on phase3c/opencl-trimming from accepted c20a0dd.
---batched --early-trim retains control; --hash-batch merges each existing
-8-chunk generation/recovery window into one checked dispatch (8,388,608 edges
-at default chunk size). No kernel source, hashing, trim arithmetic, stride,
-allocation or CPU verification changes. Dispatches 1541 ->645; reads remain 646.
-Nonce-41 profile generation/recovery 0.587159/0.551292 ->0.313935/0.218254 s.
-Recompute and global-staging prototypes were measured, rejected and removed.
-84 reduced native, 35 full control and 46 full optimized assertions pass; exact
-132,054 survivors, accepted survivor checksum and known nonce-41 proof agree;
-unchanged official Swap accepts. Forced bucket/survivor overflow, cancellation
-and persistent reuse pass. Warm trim cancellation 0.004010 s; cancelled-run
-maximum wait 0.034792 s. Seven native-build/six SDK-disabled focused checks pass.
-Three alternating pairs: median control/merged 0.501479/0.637734 graphs/s
-(+27.17%); all pairs improve (+23.27% to +31.09%). Graph 1.994101/1.568052 s;
-generation 0.510867/0.323283 s, deferred recovery 0.477536/0.239856 s,
-trim 0.897395/0.913894 s. Payload unchanged 7,791,706,120 bytes; both sampled
-peak 7,891,386,368 (7.349 GiB). Optimized edge/junction/memory max 35/43/38 C;
-whole-arm PPT means 56.19–58.15 W, not established board power. Independent
-Vega64 fan management remained healthy. One deferred VRAM-reclamation refusal
-is retained; existing wait then passes without reserve change. See
-docs/AMD-HASH-BATCHING.md and benchmarks/phase3c3-opencl-hash-batching.json.
-Centralized MCP connection verified; workers refreshed but still registry-offline.
-Two dormant queued tasks preserved; unique supervisor/task recorded, no workers
-dispatched, no healthy service restarted or infrastructure change. Deneb remained
-internet-offline with no default route; Frontier fan/inference PID preserved.
-No live mining, NVIDIA changes, main merge, other hardware controls or unrelated
-changes. Historical mainnet fixture gate OPEN. Commit, push and stop; no further
-optimization/benchmark authorized.
+Phase 3C.4 complete on phase3c/opencl-kernel-efficiency from accepted 7f1aaea.
+Control: --batched --early-trim --hash-batch. Add --kernel-efficiency for one
+bounded full trim pass per dispatch. Kernel source, allocation, layout and hash
+semantics unchanged. Trim work window explicitly grows 8192->32768 buckets;
+status/cancellation checked before another pass; coarser work-limit admission.
+Hash 8M-edge and gather 8192-bucket windows unchanged. Dispatches 645->261,
+reads 646->262. No low-level kernel prototype retained: workgroup/adaptive
+sparse trimming, native wave reduction and tiled layouts were measured/rejected.
+87 reduced native, 38 full control, 51 selected full assertions pass: exact 132,054
+survivors and accepted checksum, nonce-41 proof and unchanged official Swap
+oracle acceptance. Forced overflow, cancellation and reuse pass. Deterministic
+stop after densest full-pass enqueue returns 0.127862s; cancelled maximum wait
+0.127775s; completed full validation enforces <1s maximum checkpoint wait.
+Seven native-build/six SDK-disabled focused CTests pass; seven fan/telemetry
+unit tests. Three final alternating pairs all improve (+34.31% to +42.27%):
+median control/full-pass 0.622441/0.868865 graphs/s (+39.59%); graph 1.606579/
+1.150927s; trim 0.936309/0.476582s. Device payload 7,791,706,120 bytes and peak
+7,891,386,368 bytes (7.349GiB) unchanged. Optimized edge/junction/memory max
+34/42/38C. Whole-arm PPT 73.90–78.53W versus 55.04–57.85W, not established board
+power. No graphs/J claim. Busy>=50% sample GPU-clock medians 858->1112MHz;
+HBM 800MHz observations 34/63->36/45; clocks/busy asynchronous, no occupancy claim.
+Auto clock/power policy unchanged; no settings writes. Fan healthy 40%, original
+Frontier inference/fan preserved; Deneb internet-offline/no default route;
+target VRAM reclaimed 8,355,840 bytes. MCP scope/task unique, dormant queued
+tasks preserved, no healthy service restart, infrastructure/NVIDIA/main/live
+mining changes. Historical mainnet gate OPEN. See docs/AMD-KERNEL-EFFICIENCY.md
+and benchmarks/phase3c4-opencl-kernel-efficiency.json. Commit, push and stop;
+no further optimization/benchmark authorized.

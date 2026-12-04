@@ -347,3 +347,12 @@ window into one host dispatch. `src/opencl/kernels.cl` is unchanged from Phase
 3C.2. API, CLI, test and comparison-harness additions are original project code;
 no source, binary or dependency was imported and existing grants/notices remain.
 [Profile, validation and matched measurements](AMD-HASH-BATCHING.md).
+
+## Phase 3C.4 kernel-efficiency investigation
+
+Workgroup sizing, packed sparse trimming, subgroup reduction and tiled endpoint
+layouts were evaluated as original project experiments; none is retained. The
+selected optimization changes host launch geometry to one bounded trim pass per
+dispatch. `src/opencl/kernels.cl` remains byte-identical to accepted `7f1aaea`.
+No new source, opaque binary or dependency is imported; existing per-file grants
+and notices remain. [Measured evidence and limits](AMD-KERNEL-EFFICIENCY.md).

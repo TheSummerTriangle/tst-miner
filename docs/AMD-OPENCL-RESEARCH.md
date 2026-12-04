@@ -159,3 +159,9 @@ The batched control and historical mainnet fixture gate are preserved.
 Phase 3C.3 profiles generation/recovery and adds opt-in
 [hash dispatch batching](AMD-HASH-BATCHING.md), using `--batched --early-trim` as
 control. Hash kernels, trim semantics and device payload remain unchanged.
+
+Phase 3C.4 evaluates wave utilization, compiler resources, workgroup sizes,
+memory layouts and actual clocks. The retained
+[kernel-efficiency change](AMD-KERNEL-EFFICIENCY.md) changes trim dispatch geometry
+rather than kernel arithmetic, with an explicitly enlarged cancellation work
+window and the existing independent thermal protection.

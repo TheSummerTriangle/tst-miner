@@ -145,3 +145,9 @@ The [Phase 3C.3 hash batching receipt](AMD-HASH-BATCHING.md) uses
 `--batched --early-trim` as control and merges only generation/recovery dispatches
 within their existing work window. It records rejected kernel experiments and a
 VRAM reclamation refusal alongside the final matched measurements.
+
+The [Phase 3C.4 kernel-efficiency receipt](AMD-KERNEL-EFFICIENCY.md) adds
+read-only clock/busy sampling and records unsuccessful kernel experiments. Its
+selected full-pass trim dispatch raises the checked bucket work window from
+8,192 to at most 32,768; densest-pass cancellation and maximum checkpoint waits
+are validated explicitly. Power and clock settings are unchanged.

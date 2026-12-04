@@ -50,6 +50,8 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
     if(options.early_trim && (!options.batched || options.trim_split_diagnostic))
         throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
+    if(options.kernel_efficiency && (!options.batched || !options.early_trim || !options.hash_batch))
+        throw std::invalid_argument("kernel efficiency requires batched early trimming and hash batching");
     if(options.hash_batch && (!options.batched || !options.early_trim))
         throw std::invalid_argument("hash batching requires batched early trimming");
     if(options.trim_split_diagnostic && (!options.batched || !options.profiling))
@@ -383,7 +385,10 @@ struct Resources {
                 const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
                 control.check();fill(*out_counts,0);fill(status,0,4,4);
                 const bool split=opts.trim_split_diagnostic && pass<8;
-                const unsigned trim_chunk=split ? std::min(512u,p.slots/1024) : bucket_chunk;
+                // Full-pass execution admits at most 32768 buckets (graph bits<=29),
+                // then checks overflow and cancellation before another pass.
+                const unsigned trim_chunk=opts.kernel_efficiency ? p.buckets :
+                    split ? std::min(512u,p.slots/1024) : bucket_chunk;
                 if(!trim_chunk) throw Error(ErrorCode::invalid_request,"diagnostic scratch too small");
                 for(unsigned first=0;first<p.buckets;first+=trim_chunk) {
                     unsigned groups=std::min(trim_chunk,p.buckets-first);
@@ -400,7 +405,9 @@ struct Resources {
                             args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
                                  plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
                                  mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
-                            launch(trim,256ULL*groups,CommandKind::trimming);batch(control);
+                            launch(trim,256ULL*groups,CommandKind::trimming);
+                            if(first==0 && opts.trim_dispatch_observer) opts.trim_dispatch_observer(pass);
+                            batch(control);
                         }
                     });
                 }
