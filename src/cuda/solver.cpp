@@ -151,8 +151,13 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
         plan.local_bits=std::min(graph.edge_bits,14u);
         const auto nodes=1u<<plan.local_bits;
         plan.buckets=plan.edges>>plan.local_bits;
-        plan.capacity_a=nodes+nodes/8; // 12.5% initial bucket headroom
-        plan.capacity_b=3*nodes/4; // first U pass retains ~63.2%, checked at runtime
+        // Subtract one slot when multi-bucket to create odd uint2 strides, breaking
+        // L2 cache partition aliasing (1152×128 and 768×128 byte strides map all
+        // bucket-row starts to the same L2 slice when capacity is a round multiple).
+        // Mirrors AMD Phase 3C.2 odd-stride fix; tested on reduced graphs only.
+        const bool odd_stride=plan.buckets>1;
+        plan.capacity_a=nodes+nodes/8-(odd_stride?1:0);
+        plan.capacity_b=3*nodes/4-(odd_stride?1:0);
         plan.edge_bytes=8ULL*plan.buckets*plan.capacity_a;
         plan.alive_bytes=8ULL*plan.buckets*plan.capacity_b;
         plan.hash_slots=1;

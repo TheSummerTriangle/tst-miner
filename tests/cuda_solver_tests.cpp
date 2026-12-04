@@ -203,8 +203,8 @@ void bounds() {
           fused_plan.total_bytes()<8589934592ULL,"fused histogram memory bound");
     SolverOptions v2; v2.v2=true;
     const auto vp=memory_plan({29},{},v2);
-    check(vp.v2 && vp.buckets==32768 && vp.capacity_a==18432 && vp.capacity_b==12288 &&
-          vp.edge_bytes==4831838208ULL && vp.alive_bytes==3221225472ULL &&
+    check(vp.v2 && vp.buckets==32768 && vp.capacity_a==18431 && vp.capacity_b==12287 &&
+          vp.edge_bytes==4831576064ULL && vp.alive_bytes==3220963328ULL &&
           vp.total_bytes()<8589934592ULL,"V2 ping-pong memory bound");
     v2.fused_rebucket=true;invalid([&] {memory_plan({29},{},v2);});
     h.options.v2=true;
