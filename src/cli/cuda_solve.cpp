@@ -22,7 +22,7 @@ void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--v2] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
+                 "  [--v2] [--magazine-trim] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
@@ -37,11 +37,12 @@ int main(int argc, char** argv) {
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool v2 = false;
-        bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false, endpoint_locality = false, fused_rebucket = false;
+        bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false, endpoint_locality = false, fused_rebucket = false, magazine_trim = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
             if (name == "--v2") { if(v2) throw std::invalid_argument("duplicate flag"); v2=true; continue; }
+            if (name == "--magazine-trim") { if(magazine_trim) throw std::invalid_argument("duplicate flag"); magazine_trim=true; continue; }
             if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof" || name == "--bucketed" || name == "--endpoint-locality" || name == "--fused-rebucket") {
                 bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : name == "--bucketed" ? bucketed : name == "--endpoint-locality" ? endpoint_locality : name == "--fused-rebucket" ? fused_rebucket : stop_after_proof;
                 if (flag) throw std::invalid_argument("duplicate flag"); flag = true; continue;
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
         const auto graphs=small("--graphs",1,128);
         if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
             throw std::invalid_argument("invalid graph count or nonce range");
-        cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket;
+        cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket; options.magazine_trim=magazine_trim;
         if (bucketed && (endpoint_locality || fused_rebucket)) throw std::invalid_argument("select one experimental bucket layout");
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
         options.trim_rounds = small("--trim-rounds", 64, 256);
@@ -120,6 +121,7 @@ int main(int argc, char** argv) {
                       << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
                       << ",\"bucketed\":" << (bucketed || endpoint_locality || fused_rebucket ? "true" : "false")
                       << ",\"v2\":" << (v2 ? "true" : "false")
+                      << ",\"magazine_trim\":" << (magazine_trim ? "true" : "false")
                       << ",\"fused_rebucket\":" << (fused_rebucket ? "true" : "false")
                       << ",\"endpoint_locality\":" << (endpoint_locality || fused_rebucket ? "true" : "false")
                       << ",\"graph_index\":" << index << ",\"seed\":" << get("--seed",0) << ",\"nonce\":" << job.nonce
