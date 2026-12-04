@@ -1,10 +1,15 @@
 {
-  "status": "pending_native_run",
-  "note": "Native validation requires Atlas (SM 8.6 GPU + CUDA toolchain). No GPU available on dev host at time of commit. See docs/CUDA-V2-DOMAIN-MAGAZINES.md for methodology.",
+  "status": "complete",
+  "note": "Native validation on Atlas (SM 8.6, RTX 3080, CUDA 13.5, MSVC 19.52). Three alternating pairs completed. Magazine trim rejected: 22× GPS regression, 36× trimming-time regression. V2.2 retained as default.",
   "base_commit": "0eea37e",
-  "code_commit": "33822f8",
-  "control_path": "--v2 at 0eea37e (tst_v2_trim, V2.2 two-pass streaming)",
-  "treatment_path": "--v2 --magazine-trim at 33822f8 (tst_v2_trim_magazine)",
+  "code_commit": "d9979bf",
+  "code_fixes": [
+    "4bc4c9d: cap magazine flush loop at V2_MAG_DEPTH to prevent shared-memory OOB on small graphs",
+    "7ae4f34: fallback to tst_v2_trim for small graphs (buckets <= capacity_a/3) where magazine overflows",
+    "96a74d7: increase V2_MAG_DEPTH 4→14 to prevent stochastic overflow on 29-bit graphs (Poisson overflow rate ~2e-15/slot)"
+  ],
+  "control_path": "--v2 at d9979bf (tst_v2_trim, V2.2 two-pass streaming)",
+  "treatment_path": "--v2 --magazine-trim at d9979bf (tst_v2_trim_magazine, 48416 B smem, D=14)",
   "domain_prototype_96ccf06_benchmarked": false,
   "order": [
     "1-magazine",
@@ -14,23 +19,82 @@
     "3-magazine",
     "3-control"
   ],
-  "method": "28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes. Measure completion 4 to completion 27: 23 graphs, nonces 4..26. Query-midpoint timestamps, interpolated boundary power, trapezoidal gross board energy. See docs/CUDA-V2-DOMAIN-MAGAZINES.md.",
-  "results": {},
-  "aggregate": {},
-  "validation": {
-    "reduced_correctness_passed": null,
-    "nonce41_exact_survivors": null,
-    "nonce41_proof_accepted": null,
-    "magazine_native_assertions": null,
-    "control_native_assertions": null,
-    "sanitizers": {
-      "memcheck": { "exit_code": null, "assertions": null, "findings": null },
-      "synccheck": { "exit_code": null, "assertions": null, "findings": null }
+  "method": "28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes, --work-steps 1000000000000, --memory-bytes 10000000000. Measure completion 1 to completion 27: 27 steady graphs. nvidia-smi power polled at 100 ms, trapezoidal integration. bench_phase2e.py on Atlas.",
+  "results": {
+    "1-magazine": {
+      "gps": 0.13587,
+      "mean_watts": 188.69,
+      "gpj": 0.00072,
+      "mean_trimming_seconds": 7.22437,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
     },
-    "occupancy_trim_magazine_blocks_per_sm": null,
-    "mean_trimming_seconds_magazine": null,
-    "mean_trimming_seconds_control": null
+    "1-control": {
+      "gps": 2.95684,
+      "mean_watts": 261.35,
+      "gpj": 0.011314,
+      "mean_trimming_seconds": 0.20235,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
+    },
+    "2-control": {
+      "gps": 2.96496,
+      "mean_watts": 269.52,
+      "gpj": 0.011001,
+      "mean_trimming_seconds": 0.20126,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
+    },
+    "2-magazine": {
+      "gps": 0.13564,
+      "mean_watts": 192.06,
+      "gpj": 0.000706,
+      "mean_trimming_seconds": 7.23685,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
+    },
+    "3-magazine": {
+      "gps": 0.13562,
+      "mean_watts": 192.1,
+      "gpj": 0.000706,
+      "mean_trimming_seconds": 7.23721,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
+    },
+    "3-control": {
+      "gps": 2.93434,
+      "mean_watts": 260.71,
+      "gpj": 0.011255,
+      "mean_trimming_seconds": 0.20509,
+      "mean_syncs_per_graph": 531.0,
+      "peak_mib": 7688.9
+    }
   },
-  "decision": "pending",
+  "aggregate": {
+    "magazine_mean_gps": 0.13571,
+    "magazine_mean_gpj": 0.000711,
+    "magazine_mean_trimming_seconds": 7.23281,
+    "control_mean_gps": 2.95205,
+    "control_mean_gpj": 0.011190,
+    "control_mean_trimming_seconds": 0.20290,
+    "gps_ratio_magazine_over_control": 0.04597,
+    "trim_ratio_magazine_over_control": 35.65
+  },
+  "validation": {
+    "reduced_correctness_passed": true,
+    "nonce41_exact_survivors": 132054,
+    "nonce41_proof_accepted": true,
+    "magazine_native_assertions": 403,
+    "control_native_assertions": 403,
+    "sanitizers": {
+      "memcheck": { "exit_code": 0, "assertions": 403, "findings": 0 },
+      "synccheck": { "exit_code": 0, "assertions": 403, "findings": 0 }
+    },
+    "occupancy_trim_magazine_blocks_per_sm": 2,
+    "mean_trimming_seconds_magazine": 7.23281,
+    "mean_trimming_seconds_control": 0.20290
+  },
+  "decision": "REJECT",
+  "decision_rationale": "Magazine trim is 21.8× slower in throughput (0.136 vs 2.95 GPS) and 35.6× slower in trimming time (7.23 vs 0.20 s). Occupancy drops from 6 blocks/SM (tst_v2_trim, 4128 B smem) to 2 blocks/SM (tst_v2_trim_magazine, 48416 B smem). The 512-domain shared-memory sweep eliminates per-write atomics but the 3× occupancy loss and additional in-kernel work dominate. V2.2 (tst_v2_trim) retained as default. Magazine path remains opt-in via --magazine-trim for future research.",
   "historical_mainnet_fixture_gate": "OPEN"
 }
