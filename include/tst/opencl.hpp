@@ -7,12 +7,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <span>
 
 namespace tst::opencl {
 
 enum class ErrorCode {
     not_built, no_platform, no_device, invalid_device, driver,
-    invalid_request, memory_limit, cancelled, kernels_unavailable
+    invalid_request, memory_limit, cancelled, kernels_unavailable, overflow
 };
 
 class Error final : public std::runtime_error {
@@ -34,6 +35,8 @@ struct DeviceInfo {
     std::uint32_t local_mem_bytes = 0;   // LDS/shared memory per compute unit (bytes)
     std::uint64_t total_memory_bytes = 0;
     bool is_amd = false;
+    std::string pci_bus_id; // cl_khr_pci_bus_info, canonical domain:bus:device.function
+    std::uint64_t max_allocation_bytes = 0;
 };
 
 struct MemoryInfo { std::uint64_t free_bytes = 0, total_bytes = 0; };
@@ -104,6 +107,7 @@ public:
             std::stop_token = {},
             std::shared_ptr<CleanupStatus> = std::make_shared<CleanupStatus>());
     const DeviceInfo& device() const noexcept;
+    std::uintptr_t context() const noexcept;
     MemoryInfo memory(std::stop_token = {}) const;
     Buffer allocate(std::uint64_t bytes, std::stop_token = {}) const;
     std::shared_ptr<CleanupStatus> cleanup_status() const noexcept;
@@ -112,8 +116,17 @@ private:
     std::shared_ptr<detail::State> state_;
 };
 
+struct Survivor {
+    std::uint32_t u, v, id;
+    bool operator==(const Survivor&) const = default;
+};
+static_assert(sizeof(Survivor) == 12);
+
 struct SolverOptions {
     int ordinal = 0;
+    std::string pci_bus_id; // mandatory native execution identity, never enumeration order alone
+    unsigned chunk_edges = 1u << 20; // bounded dispatch; 64-aligned
+    std::function<void(std::span<const Survivor>)> survivor_observer; // diagnostics, after checked recovery
     unsigned trim_rounds = 64;
     std::uint32_t survivor_capacity = 262144;
     bool reuse_resources = true;

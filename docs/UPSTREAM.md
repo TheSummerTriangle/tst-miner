@@ -311,3 +311,14 @@ directed Cuckarood semantics and 42-edge recovery cannot replace Swap's rotation
 
 [Architecture and measured feasibility receipt](CUDA-V2.md) records the selected
 Tromp-derived endpoint pipeline, memory/bandwidth bounds and actual outcome.
+
+## Phase 3B AMD OpenCL admission
+
+The first AMD solver ports the already admitted Tromp-derived CUDA V2 bucket
+architecture and CPU recovery to OpenCL C 1.2. Per-file notices, pinned foundation,
+GPL-2.0-or-later election and adaptation scope are recorded in
+[third_party/README.md](../third_party/README.md#phase-3b-amd-opencl-solver-admission).
+No reference-miner controller, unclear NicolasFlamel1 file, opaque kernel or new
+upstream dependency is imported. Runtime compilation uses the installed OpenCL
+driver. Detection alone does not establish native support; the historical mainnet
+fixture gate stays open.

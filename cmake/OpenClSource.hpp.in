@@ -1,0 +1,2 @@
+// Generated from project OpenCL source; SPDX-License-Identifier: GPL-3.0-or-later
+inline constexpr char tst_opencl_source[] = R"TST_CL(@opencl_source@)TST_CL";

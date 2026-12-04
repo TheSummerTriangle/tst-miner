@@ -2,7 +2,8 @@
 
 ## Scope and recovery
 
-- Workspace: `~/TST-Miner`; repository: `TheSummerTriangle/tst-miner`.
+- AMD workspace: the dedicated AMD worktree; repository: `TheSummerTriangle/tst-miner`.
+  NVIDIA development runs concurrently in a separate worktree; do not modify it.
 - This is an independent project. Do not modify Vega.cpp, Vega Control Center,
   existing MCP infrastructure or unrelated workloads as part of this project.
 - Read this file, the current checkpoint below and only the relevant documents.
@@ -25,8 +26,10 @@
 - Bind node RPC, control APIs and pool services to localhost by default. LAN
   access is opt-in to a selected interface with worker access controls; never
   silently open a firewall, enable UPnP or expose an administration endpoint.
-- GPU discovery and monitoring are read-only. Kernel tuning requires an
-  authorized mining session; clock, voltage, fan and power-limit changes need
+- GPU discovery and monitoring are read-only. Phase 3B explicitly authorizes
+  bounded provisional offline solver execution on the PCI-identified Vega 64,
+  including kernel development; no live mining is authorized.
+  Clock, voltage, fan and power-limit changes need
   explicit hardware-control consent, bounded settings and restoration.
 - Preserve existing host safety protections and other workloads. Hardware listed
   as available is not permission to stop production or run a benchmark.
@@ -60,22 +63,24 @@
 
 ## Current checkpoint
 
-Phase 2B.6 complete on phase2b/cuda-endpoint-locality, based on accepted 5149489.
-One direct uint16 endpoint-plane layout retained opt-in (`--endpoint-locality`).
-Persistent exact-degree/active-compaction solver remains default as instructed;
-two-bit classification and old ID-only bucket prototype remain disabled by default.
-Three alternating three-graph pairs: median steady control/direct throughput
-0.793198 / 0.850622 graphs/s (+7.24%), graph 1.260720 / 1.175610 s, trimming
-1.044106 / 0.964780 s; sampled VRAM 6856 / 7882 MiB. All pairs improve. Extra
-endpoint plane costs 1 GiB; total payload bound 8,069,321,104 fits 8 GiB budget.
-132,054 exact final survivors and retained seed-0 nonce-41 proof agree with control;
-official Swap accepts. Historical mainnet fixture gate remains OPEN.
-1274 host, 396 control / 400 direct native assertions, five focused CTest checks,
-four focused direct sanitizers and split-diagnostic memcheck pass. Overflow,
-scan-group boundary, reuse and queued-filter/stale cancellation checks pass.
-Diagnostic split of eight early passes: gather/materialization 213.276 ms,
-count/classify 43.875 ms, filtering 128.450 ms (not additive attribution of old
-479 ms fused phase). Direct fused count/filter 137.245 ms; next measured cost is
-prefix/scatter at 488.102 ms. See docs/CUDA-ENDPOINT-LOCALITY.md and benchmark JSON.
-No Atlas operations, mining, merge, daemon restart, system or Vega modifications.
-Commit/push and stop; no further optimization authorized.
+Phase 3B complete on phase3b/opencl-solver, based on phase3a/opencl-amd 7428288.
+Functional AMD OpenCL Cuckaroo29s solver: compact sharded endpoint buckets,
+LDS two-plane leaf peeling, persistent resources, batched dispatch, checked
+capacity and deferred original-ID recovery, bounded CPU 32-cycle search and
+independent proof verification. Native execution requires verified PCI identity;
+Frontier Edition is prohibited. Target: dedicated Vega 64, 56 CU, 8 GiB.
+79 reduced native assertions cover CPU survivor/proof parity, 15/16-bit sharding,
+cold/warm cancellation, reuse, work bounds and fail-closed overflow.
+One bounded 29-bit seed-0 nonce-41 graph completed: 132,054 survivors, retained
+known synthetic proof accepted by the unchanged official Swap verifier.
+7.782739 s including startup (0.128489 graphs/s), generation 1.478882 s,
+trimming 5.478868 s, deferred recovery 0.533183 s, CPU recovery 0.102179 s.
+Sampled VRAM peak 7,889,776,640 bytes; device payload 7,792,230,408 bytes.
+Next measured bottleneck is trimming; no individual-kernel attribution measured.
+PPT sensor is not established board power; no board/wall graphs/J claim.
+Historical mainnet fixture gate remains OPEN. See docs/AMD-OPENCL-RESEARCH.md
+and benchmarks/phase3b-opencl-solver.json for provenance, dependencies, checks
+and limits. Offline native execution was explicitly authorized for this phase.
+No live mining, Frontier kernels, inference restart, NVIDIA worktree changes,
+hardware controls, infrastructure changes or main merge. Commit, push and stop;
+no further optimization or broad benchmarking authorized by this checkpoint.

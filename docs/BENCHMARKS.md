@@ -2,8 +2,9 @@
 
 Phase 0 defines the mainnet measurement procedure below. Phase 1B now supplies
 [one explicitly reduced-graph smoke measurement](../benchmarks/phase1b-smoke.json)
-and [offline harness metrics](CPU-SOLVER.md). **No TST mainnet mining, GPU or
-energy-efficiency measurements exist.** Correctness is
+and [offline harness metrics](CPU-SOLVER.md). **No live mainnet mining or accepted-share efficiency claim is made.**
+The [Phase 3B AMD receipt](../benchmarks/phase3b-opencl-solver.json) records one
+bounded offline full-size GPU graph; its PPT sensor is not established board power. Correctness is
 an entry gate. Benchmarks must be explicitly authorized, bounded and supervised;
 listing a GPU as available does not authorize a mining run or production pause.
 

@@ -24,6 +24,8 @@ int main(int argc, char** argv) {
                   << " hardware_support=unverified\n";
         for (const auto& device : devices) {
             std::cout << "device=" << device.ordinal
+                      << " pci_bus=" << device.pci_bus_id
+                      << " max_allocation_bytes=" << device.max_allocation_bytes
                       << " name=" << device.name
                       << " driver=" << device.driver_version
                       << " opencl=" << device.device_version

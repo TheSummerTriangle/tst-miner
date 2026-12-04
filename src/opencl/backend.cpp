@@ -19,6 +19,7 @@ std::string_view describe(ErrorCode code) noexcept {
     case ErrorCode::invalid_request:     return "invalid-request";
     case ErrorCode::memory_limit:        return "memory-limit";
     case ErrorCode::cancelled:           return "cancelled";
+    case ErrorCode::overflow:            return "overflow";
     case ErrorCode::kernels_unavailable: return "kernels-unavailable";
     }
     return "unknown";
@@ -102,6 +103,7 @@ Session::Session(std::shared_ptr<Driver> driver, int ordinal, AllocationPolicy p
     state_ = std::move(state);
 }
 
+std::uintptr_t Session::context() const noexcept { return state_->context; }
 const DeviceInfo& Session::device() const noexcept { return state_->device; }
 std::shared_ptr<CleanupStatus> Session::cleanup_status() const noexcept { return state_->cleanup; }
 

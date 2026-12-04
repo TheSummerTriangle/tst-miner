@@ -3,6 +3,7 @@
 #include "tst/opencl.hpp"
 #include "tst/solver.hpp"
 #include <charconv>
+#include <csignal>
 #include <chrono>
 #include <condition_variable>
 #include <iomanip>
@@ -12,6 +13,8 @@
 #include <thread>
 
 namespace {
+volatile std::sig_atomic_t interrupted = 0;
+void interrupt_handler(int) { interrupted = 1; }
 std::uint64_t number(std::string_view text) {
     std::uint64_t result = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), result);
@@ -21,7 +24,7 @@ std::uint64_t number(std::string_view text) {
 }
 void help() {
     std::cout << "Usage: tst-opencl-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
-                 "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
+                 "  [--device N] --pci-bus DDDD:BB:DD.F [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
                  "  [--graphs N] [--stop-after-proof]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
@@ -38,9 +41,14 @@ int main(int argc, char** argv) {
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool run = false, plan_only = false, full = false, stop_after_proof = false;
+        std::string pci_bus;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
+            if(name=="--pci-bus") {
+                if(!pci_bus.empty() || ++i==argc) throw std::invalid_argument("missing or duplicate PCI identity");
+                pci_bus=argv[i];continue;
+            }
             if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof") {
                 bool& flag = name == "--run" ? run : name == "--plan" ? plan_only :
                              name == "--allow-full-size" ? full : stop_after_proof;
@@ -70,19 +78,25 @@ int main(int argc, char** argv) {
         const auto max_solutions = small("--max-solutions", 16, 64);
         const auto trim_rounds = small("--trim-rounds", 64, 256);
         const auto survivor_capacity = small("--survivors", 262144, 1u << 20);
+        if(get("--device",0)>2147483647 || get("--nonce",0)>0xffffffffULL)
+            throw std::invalid_argument("device or nonce out of range");
         const auto device = static_cast<int>(get("--device", 0));
         const auto nonce_start = static_cast<std::uint32_t>(get("--nonce", 0));
         const auto seed = get("--seed", 0);
         const auto num_graphs = small("--graphs", 1, 128);
         const auto timeout_ms = get("--timeout-ms", 5000);
 
+        if(!timeout_ms || timeout_ms>300000 || num_graphs-1>0xffffffffULL-nonce_start)
+            throw std::invalid_argument("timeout (1..300000 ms) or nonce range invalid");
+        if(run && pci_bus.empty()) throw std::invalid_argument("--run requires --pci-bus identity");
         if (edge_bits == 29 && !full)
             throw std::invalid_argument("full-size (edge-bits 29) requires --allow-full-size");
-        if (edge_bits < 6 || edge_bits > 29)
-            throw std::invalid_argument("--edge-bits must be 6..29");
+        if (edge_bits < 6 || (edge_bits > 14 && edge_bits !=29))
+            throw std::invalid_argument("--edge-bits must be 6..14 or explicitly enabled 29");
 
         opencl::SolverOptions opts;
         opts.ordinal = device;
+        opts.pci_bus_id = pci_bus;
         opts.trim_rounds = trim_rounds;
         opts.survivor_capacity = survivor_capacity;
         opts.reserve_bytes = 512ULL * 1024 * 1024;
@@ -106,6 +120,8 @@ int main(int argc, char** argv) {
         }
 
         // Run mode
+        std::signal(SIGINT, interrupt_handler);
+        std::signal(SIGTERM, interrupt_handler);
         opencl::OpenClSolver solver(opts);
         bool any_partial = false;
         bool any_proof = false;
@@ -117,21 +133,36 @@ int main(int argc, char** argv) {
             const auto nonce = nonce_start + i;
             const auto job = solver::synthetic_job(seed, nonce, graph);
             std::stop_source stop;
-            std::thread timer([&] {
-                const auto remaining = deadline - std::chrono::steady_clock::now();
-                if (remaining > std::chrono::milliseconds(0))
-                    std::this_thread::sleep_for(remaining);
-                stop.request_stop();
+            std::mutex timer_mutex;
+            std::condition_variable_any timer_cv;
+            std::jthread timer([&](std::stop_token timer_stop) {
+                std::unique_lock lock(timer_mutex);
+                while(!timer_stop.stop_requested()) {
+                    if(interrupted || std::chrono::steady_clock::now()>=deadline) {stop.request_stop();break;}
+                    timer_cv.wait_for(lock,timer_stop,std::chrono::milliseconds(100),[]{return false;});
+                }
             });
             const auto result = solver.solve(job, limits, stop.get_token());
-            stop.request_stop(); timer.join();
+            timer.request_stop();timer_cv.notify_all();timer.join();
 
             const auto& s = result.statistics;
             std::cout << "nonce=" << nonce
                       << " status=" << solver::describe(result.status)
                       << " graphs_started=" << s.graphs_started
+                      << " graphs_completed=" << s.graphs_completed
+                      << " survivors=" << s.survivors << " trim_passes=" << s.trim_passes
+                      << " device_payload_bytes=" << s.device_payload_bytes
+                      << " host_payload_bytes=" << s.host_payload_bytes
+                      << " resources_reused=" << s.resources_reused
+                      << " generation_s=" << s.generation_seconds
+                      << " trimming_s=" << s.trimming_seconds
+                      << " recovery_s=" << s.recovery_seconds
+                      << " cpu_recovery_s=" << s.cpu_recovery_seconds
+                      << " allocation_s=" << s.allocation_seconds
+                      << " initialization_s=" << s.initialization_seconds
+                      << " synchronizations=" << s.synchronizations
                       << " solutions=" << result.candidates.size()
-                      << " elapsed=" << std::fixed << std::setprecision(3) << s.elapsed_seconds << "s\n";
+                      << " elapsed=" << std::fixed << std::setprecision(6) << s.elapsed_seconds << "s\n";
 
             for (const auto& c : result.candidates) {
                 if (edge_bits == 29) {
@@ -141,7 +172,7 @@ int main(int argc, char** argv) {
                 }
                 if (stop_after_proof && !result.candidates.empty()) { any_proof = true; break; }
             }
-            if (result.status == solver::Status::cancelled) { any_partial = true; break; }
+            if (result.status != solver::Status::complete) { any_partial = true; break; }
             if (any_proof) break;
         }
         return any_partial ? 3 : 0;

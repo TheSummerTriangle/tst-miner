@@ -2,70 +2,287 @@
 // Copyright (c) 2026 TST Miner contributors
 #include "tst/opencl.hpp"
 #include "tst/solver.hpp"
+#include "oracle.hpp"
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
 #include <iostream>
-#include <sstream>
+#include <iomanip>
+#include <mutex>
 #include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 unsigned checks = 0;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
+template<class F> void invalid(F operation) {
+    try { operation(); }
+    catch (const std::invalid_argument&) { ++checks; return; }
+    throw std::runtime_error("invalid request was accepted");
+}
 
-void not_built_or_stub() {
-    if (!tst::opencl::native_built()) {
-        try {
-            tst::opencl::OpenClSolver solver;
-            (void)solver;
-            throw std::runtime_error("expected not_built exception");
-        } catch (const tst::opencl::Error& e) {
-            check(e.code() == tst::opencl::ErrorCode::not_built, "wrong error code for not-built");
-        }
-        return;
+void host_only() {
+    using namespace tst;
+    opencl::OpenClSolver gpu;
+    check(gpu.name() == std::string_view("opencl-cuckaroo29s"), "solver name");
+    const auto small = gpu.memory_required({10}, {});
+    const auto full = gpu.memory_required({29}, {});
+    check(small > 0 && small < 8ULL * 1024 * 1024, "reduced memory bound");
+    check(full > small && full < 7680ULL * 1024 * 1024, "29-bit memory must fit 7.5 GiB");
+    for (unsigned bits : {0u, 5u, 30u, 64u})
+        invalid([&] { (void)gpu.memory_required({bits}, {}); });
+    for (unsigned count : {0u, 65u}) {
+        solver::Limits limits; limits.max_solutions = count;
+        invalid([&] { (void)gpu.memory_required({10}, limits); });
     }
-    // Built: solver should construct and return an empty result (no kernels in phase 3a)
-    tst::opencl::OpenClSolver solver;
-    check(solver.name() == std::string_view("opencl-cuckaroo29s"), "solver name wrong");
-    const auto mem = solver.memory_required(tst::solver::Graph{10}, {});
-    check(mem > 0, "memory_required returned zero");
-    const auto job = tst::solver::synthetic_job(42, 0);
-    const auto result = solver.solve(job);
-    check(result.status == tst::solver::Status::complete, "stub solver not complete");
-    check(result.candidates.empty(), "stub solver returned phantom candidates");
-    check(result.statistics.graphs_started == 1, "graphs_started not set");
+    solver::Limits no_work; no_work.work_steps = 0;
+    invalid([&] { (void)gpu.memory_required({10}, no_work); });
+    for (unsigned rounds : {0u, 257u}) {
+        opencl::SolverOptions options; options.trim_rounds = rounds;
+        invalid([&] { opencl::OpenClSolver s(options); (void)s.memory_required({10}, {}); });
+    }
+    for (unsigned capacity : {0u, (1u << 20) + 1}) {
+        opencl::SolverOptions options; options.survivor_capacity = capacity;
+        invalid([&] { opencl::OpenClSolver s(options); (void)s.memory_required({10}, {}); });
+    }
+    for (unsigned chunk : {0u, 63u, 65u}) {
+        opencl::SolverOptions options; options.chunk_edges = chunk;
+        invalid([&] { opencl::OpenClSolver s(options); (void)s.memory_required({10}, {}); });
+    }
+    opencl::SolverOptions bad_device; bad_device.ordinal = -1;
+    invalid([&] { opencl::OpenClSolver s(bad_device); (void)s.memory_required({10}, {}); });
+    const auto job = solver::synthetic_job(0, 18, {10});
+    std::stop_source stopped; stopped.request_stop();
+    const auto cancelled = gpu.solve(job, {}, stopped.get_token());
+    check(cancelled.status == solver::Status::cancelled && cancelled.candidates.empty() &&
+          cancelled.statistics.graphs_started == 0, "pre-cancel must avoid device access");
+    solver::Limits short_memory; short_memory.memory_bytes = small - 1;
+    const auto bounded = gpu.solve(job, short_memory);
+    check(bounded.status == solver::Status::memory_limit && bounded.candidates.empty() &&
+          bounded.statistics.graphs_started == 0, "memory bound must precede device access");
+    check(gpu.release_resources() >= 0, "empty resource release");
 }
 
-void fixture_format() {
-#ifndef TST_SYNTHETIC_FIXTURE
-    std::cerr << "note: TST_SYNTHETIC_FIXTURE not defined, skipping fixture test\n";
-    return;
-#else
+struct Fixture { tst::c29s::Bytes pre_pow; std::uint32_t nonce; tst::c29s::Proof proof; };
+tst::c29s::Proof parse_fixed_proof(const std::string& text) {
+    const auto parsed = tst::c29s::parse_proof(text);
+    tst::c29s::Proof result{};
+    check(parsed.size() == result.size(), "fixture proof length");
+    std::copy(parsed.begin(), parsed.end(), result.begin());
+    return result;
+}
+Fixture fixture() {
     std::ifstream file(TST_SYNTHETIC_FIXTURE);
-    if (!file) throw std::runtime_error("cannot open " TST_SYNTHETIC_FIXTURE);
-    std::string pre_pow_hex, nonce_str, edges_str, difficulty_str;
-    if (!std::getline(file, pre_pow_hex) || !std::getline(file, nonce_str) ||
-        !std::getline(file, edges_str) || !std::getline(file, difficulty_str))
-        throw std::runtime_error("fixture has fewer than 4 lines");
-    const auto pre_pow   = tst::c29s::parse_hex(pre_pow_hex);
-    const auto nonce     = tst::c29s::parse_u32(nonce_str);
-    const auto edges     = tst::c29s::parse_proof(edges_str);
-    const auto difficulty = tst::c29s::parse_difficulty(difficulty_str);
-    check(edges.size() == 32, "fixture does not have 32 edges");
-    const auto result = tst::c29s::verify(pre_pow, nonce, edges, difficulty);
-    check(result.error == tst::c29s::Error::ok,
-          "fixture failed consensus verify");
-#endif
+    if (!file) throw std::runtime_error("cannot open synthetic positive fixture");
+    std::string pre_pow, nonce, edges, difficulty;
+    if (!std::getline(file, pre_pow) || !std::getline(file, nonce) ||
+        !std::getline(file, edges) || !std::getline(file, difficulty))
+        throw std::runtime_error("fixture has fewer than four lines");
+    Fixture f{tst::c29s::parse_hex(pre_pow), tst::c29s::parse_u32(nonce), parse_fixed_proof(edges)};
+    check(tst::c29s::verify(f.pre_pow, f.nonce, f.proof, tst::c29s::parse_difficulty(difficulty)).error ==
+          tst::c29s::Error::ok, "synthetic fixture independent verification");
+    tst::c29s::Hash hash{};
+    check(oracle::verify(f.pre_pow, f.nonce, f.proof, hash) == 0, "synthetic fixture official Swap oracle");
+    return f;
+}
+
+std::vector<tst::opencl::Survivor> cpu_survivors(const tst::solver::Job& job, unsigned passes) {
+    const std::uint32_t n = 1u << job.graph.edge_bits, mask = n - 1;
+    const auto keys = tst::c29s::derive_keys(job.pre_pow, job.nonce);
+    std::vector<tst::opencl::Survivor> edges; edges.reserve(n);
+    for (std::uint32_t base = 0; base < n; base += 64) {
+        const auto block = tst::c29s::sipblock64(keys, base);
+        for (unsigned i = 0; i < 64; ++i)
+            edges.push_back({static_cast<std::uint32_t>(block[i]) & mask,
+                             static_cast<std::uint32_t>(block[i] >> 32) & mask, base + i});
+    }
+    std::vector<unsigned> degree(n);
+    for (unsigned pass = 0; pass < passes; ++pass) {
+        std::fill(degree.begin(), degree.end(), 0);
+        for (const auto e : edges) ++degree[pass & 1 ? e.v : e.u];
+        edges.erase(std::remove_if(edges.begin(), edges.end(), [&](auto e) {
+            return degree[pass & 1 ? e.v : e.u] < 2;
+        }), edges.end());
+    }
+    return edges;
+}
+std::vector<tst::c29s::Proof> proofs(const tst::solver::Result& result) {
+    std::vector<tst::c29s::Proof> out;
+    for (const auto& candidate : result.candidates) out.push_back(candidate.edges);
+    std::sort(out.begin(), out.end()); return out;
+}
+
+tst::solver::Result bounded_solve(tst::opencl::OpenClSolver& gpu,
+                                  const tst::solver::Job& job,
+                                  const tst::solver::Limits& limits,
+                                  unsigned seconds = 30) {
+    std::stop_source cancellation;
+    std::mutex mutex;
+    std::condition_variable_any condition;
+    std::jthread timer([&](std::stop_token stop) {
+        std::unique_lock lock(mutex);
+        condition.wait_for(lock, stop, std::chrono::seconds(seconds), [] { return false; });
+        if (!stop.stop_requested()) cancellation.request_stop();
+    });
+    const auto result = gpu.solve(job, limits, cancellation.get_token());
+    timer.request_stop();
+    return result;
+}
+
+void native_reduced(const std::string& pci) {
+    using namespace tst;
+    check(opencl::native_built() && opencl::kernels_built(), "native OpenCL kernels required");
+    const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
+    for (unsigned bits : {10u, 12u}) {
+        std::vector<opencl::Survivor> observed;
+        opencl::SolverOptions options; options.pci_bus_id = pci; options.trim_rounds = 8;
+        options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
+            observed.assign(records.begin(), records.end());
+        };
+        opencl::OpenClSolver gpu(options);
+        bool first = true;
+        for (const auto seed : {0ULL, 7ULL}) {
+            const auto nonce = bits == 10 && seed == 0 ? 18u : 3u;
+            const auto job = solver::synthetic_job(seed, nonce, {bits});
+            observed.clear();
+            const auto got = bounded_solve(gpu, job, limits);
+            check(got.status == solver::Status::complete, "native reduced graph did not complete");
+            check(got.statistics.graphs_started == 1 && got.statistics.graphs_completed == 1,
+                  "native graph completion accounting");
+            check(got.statistics.edges_generated == (1ULL << bits), "generation accounting");
+            check(got.statistics.resources_reused == !first, "persistent resource reuse accounting");
+            first = false;
+            auto expected = cpu_survivors(job, 2 * options.trim_rounds);
+            std::sort(observed.begin(), observed.end(), [](auto a, auto b) { return a.id < b.id; });
+            check(observed == expected, "GPU survivors differ from CPU reference");
+            check(got.statistics.survivors == expected.size(), "survivor accounting");
+            const auto reference = solver::CpuReferenceSolver{}.solve(job, limits);
+            check(reference.status == solver::Status::complete, "CPU comparison did not complete");
+            check(proofs(got) == proofs(reference), "GPU proof set differs from CPU reference");
+            for (const auto& candidate : got.candidates)
+                check(solver::validate_candidate(job, candidate) == c29s::Error::ok, "GPU candidate verification");
+            if (bits == 10 && seed == 0) {
+                const auto known = parse_fixed_proof("1,3,25,35,73,81,87,92,116,162,178,185,201,214,297,407,410,471,501,511,534,585,735,744,748,766,790,847,894,927,962,975");
+                const auto set = proofs(got);
+                check(std::find(set.begin(), set.end(), known) != set.end(), "known reduced deterministic proof missing");
+            }
+        }
+        // A previously allocated workspace must still honor cancellation and bounds.
+        const auto job = solver::synthetic_job(0, 18, {bits});
+        std::stop_source stop; stop.request_stop();
+        const auto cancelled = gpu.solve(job, limits, stop.get_token());
+        check(cancelled.status == solver::Status::cancelled && cancelled.candidates.empty(), "reused pre-cancel");
+        auto short_work = limits; short_work.work_steps = 1;
+        const auto bounded = bounded_solve(gpu, job, short_work);
+        check(bounded.status == solver::Status::work_limit && bounded.candidates.empty(), "native work bound");
+        check(gpu.release_resources() >= 0, "native resource release");
+    }
+    opencl::SolverOptions tiny; tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
+    opencl::OpenClSolver overflowing(tiny);
+    bool rejected = false;
+    try { (void)bounded_solve(overflowing, solver::synthetic_job(0, 18, {10}), limits); }
+    catch (const opencl::Error& error) { rejected = error.code() == opencl::ErrorCode::overflow; }
+    check(rejected, "survivor overflow must invalidate the graph");
+}
+
+void native_shards_and_cancellation(const std::string& pci) {
+    using namespace tst;
+    const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
+    // 15 bits crosses two endpoint shards; 16 bits exercises all four.
+    for (unsigned bits : {15u, 16u}) {
+        opencl::SolverOptions options; options.pci_bus_id = pci; options.trim_rounds = 8;
+        options.chunk_edges = 64;
+        std::vector<opencl::Survivor> observed;
+        options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
+            observed.assign(records.begin(), records.end());
+        };
+        opencl::OpenClSolver gpu(options);
+        const auto job = solver::synthetic_job(0, 3, {bits});
+        const auto expected = cpu_survivors(job, 2 * options.trim_rounds);
+        if (bits == 16) {
+            std::stop_source cancellation;
+            std::jthread timer([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                cancellation.request_stop();
+            });
+            const auto cancelled = gpu.solve(job, limits, cancellation.get_token());
+            check(cancelled.status == solver::Status::cancelled && cancelled.statistics.graphs_completed == 0,
+                  "cold initialization cancellation did not return a partial graph");
+        }
+        const auto first = bounded_solve(gpu, job, limits);
+        check(first.status == solver::Status::complete, "multi-shard reduced graph incomplete");
+        check(observed == expected, "multi-shard survivors differ from CPU reference");
+        if (bits == 16) {
+            std::stop_source cancellation;
+            std::jthread timer([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                cancellation.request_stop();
+            });
+            const auto cancelled = gpu.solve(job, limits, cancellation.get_token());
+            check(cancelled.status == solver::Status::cancelled, "in-flight cancellation did not stop graph");
+            check(cancelled.statistics.graphs_completed == 0, "cancelled graph marked complete");
+            check(cancelled.statistics.resources_reused, "in-flight cancellation did not use warm resources");
+            observed.clear();
+            const auto next = bounded_solve(gpu, job, limits);
+            check(next.status == solver::Status::complete && next.statistics.resources_reused,
+                  "workspace did not recover after in-flight cancellation");
+            check(observed == expected && proofs(first) == proofs(next),
+                  "cancellation contaminated the next graph");
+        }
+        check(gpu.release_resources() >= 0, "multi-shard cleanup");
+    }
+}
+
+void native_full(const std::string& pci, const Fixture& positive) {
+    using namespace tst;
+    opencl::SolverOptions options; options.pci_bus_id = pci;
+    opencl::OpenClSolver gpu(options);
+    const auto job = solver::synthetic_job(0, 41, {29});
+    check(job.pre_pow == positive.pre_pow && job.nonce == positive.nonce, "full fixture identity");
+    const auto result = bounded_solve(gpu, job, {8ULL * 1024 * 1024 * 1024, 1ULL << 40, 64}, 300);
+    check(result.status == solver::Status::complete, "full graph did not complete");
+    const auto recovered = proofs(result);
+    check(std::find(recovered.begin(), recovered.end(), positive.proof) != recovered.end(), "nonce-41 synthetic proof missing");
+    for (const auto& candidate : result.candidates) {
+        c29s::Hash hash{};
+        check(oracle::verify(job.pre_pow, job.nonce, candidate.edges, hash) == 0, "full proof official Swap verification");
+    }
+    const auto& s = result.statistics;
+    std::cout << std::fixed << std::setprecision(6) << "full nonce=41 survivors=" << s.survivors << " proofs=" << result.candidates.size()
+              << " elapsed_seconds=" << s.elapsed_seconds << " generation_seconds=" << s.generation_seconds
+              << " trimming_seconds=" << s.trimming_seconds << " recovery_seconds=" << s.recovery_seconds
+              << " cpu_recovery_seconds=" << s.cpu_recovery_seconds
+              << " initialization_seconds=" << s.initialization_seconds
+              << " allocation_seconds=" << s.allocation_seconds
+              << " trim_passes=" << s.trim_passes
+              << " synchronizations=" << s.synchronizations
+              << " host_payload_bytes=" << s.host_payload_bytes
+              << " device_payload_bytes=" << s.device_payload_bytes << '\n';
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
-        not_built_or_stub();
-        fixture_format();
+        std::string pci; bool full = false;
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
+            else if (arg == "--full" && !full) full = true;
+            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--full]]");
+        }
+        if (full && pci.empty()) throw std::invalid_argument("--full requires --native PCI-BDF");
+        host_only();
+        const auto positive = fixture();
+        if (!pci.empty() && !full) { native_reduced(pci); native_shards_and_cancellation(pci); }
+        if (full) native_full(pci, positive);
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n'; return 1;
     }
-    std::cout << checks << " opencl solver assertions passed\n";
+    std::cout << checks << " OpenCL solver assertions passed\n";
     return 0;
 }

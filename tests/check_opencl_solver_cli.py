@@ -1,20 +1,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 TST Miner contributors
-"""Disabled adapter behavior: never initializes a real GPU or loads OpenCL."""
+"""Disabled solver/plan behavior; never loads a real GPU or runs kernels."""
 import subprocess
 import sys
 
 checks = 0
+
+def run(args):
+    return subprocess.run([sys.argv[1], *args], capture_output=True, text=True, timeout=3)
+
 for args in [[], ['--help']]:
-    result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True, timeout=3)
-    assert result.returncode == 0 and 'Usage:' in result.stdout
+    result = run(args)
+    assert result.returncode == 0 and 'Usage:' in result.stdout, result
     checks += 1
-for args in [['--run', '--seed', '0', '--nonce', '0']]:
-    result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True, timeout=5)
-    assert result.returncode == 1 and 'not-built' in result.stderr
+for args in [['--plan'], ['--plan', '--edge-bits', '29', '--allow-full-size',
+                          '--memory-bytes', str(8 * 1024**3)]]:
+    result = run(args)
+    assert result.returncode == 0 and 'memory_required=' in result.stdout, result
+    assert 'fits=yes' in result.stdout, result
     checks += 1
-for args in [['--memory'], ['--mine'], ['--run', '--plan']]:
-    result = subprocess.run([sys.argv[1], *args], capture_output=True, text=True, timeout=3)
-    assert result.returncode == 2 and 'Invalid arguments' in result.stderr
+result = run(['--plan', '--memory-bytes', '1'])
+assert result.returncode == 0 and 'fits=no' in result.stdout, result
+checks += 1
+result = run(['--run', '--pci-bus', '0000:01:00.0'])
+assert result.returncode == 1 and 'not-built' in result.stderr, result
+checks += 1
+for args in [['--memory'], ['--mine'], ['--run', '--plan'], ['--run'],
+             ['--plan', '--edge-bits', '5'], ['--plan', '--edge-bits', '30'],
+             ['--plan', '--edge-bits', '29'], ['--plan', '--nonce', str(2**32)],
+             ['--plan', '--timeout-ms', '0'], ['--plan', '--trim-rounds', '0']]:
+    result = run(args)
+    assert result.returncode == 2 and 'Invalid arguments' in result.stderr, result
     checks += 1
 print(f'{checks} disabled OpenCL solver CLI assertions passed')

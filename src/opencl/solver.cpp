@@ -1,40 +1,429 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 TST Miner contributors
+// Leaf peeling + incremental adjacency/DFS adapted from Tromp mean.cu/graph.hpp;
+// (c) 2013-2020 John Tromp, (c) 2018-2020 Jiri Vadura (photon) and John Tromp.
+// GPL-2.0-or-later alternative selected; see third_party/README.md.
 #include "tst/opencl.hpp"
+#include <algorithm>
+#include <array>
 #include <chrono>
-
+#include <limits>
+#include <mutex>
+#include <utility>
+#ifdef TST_HAS_OPENCL
+#include <CL/cl.h>
+#include "tst_opencl_source.hpp"
+#endif
 namespace tst::opencl {
-
-bool kernels_built() noexcept { return false; }  // phase 3a: no kernels yet
-
-struct OpenClSolver::Configuration {
-    SolverOptions options;
-    std::shared_ptr<Driver> driver;
+namespace {
+using Clock = std::chrono::steady_clock;
+struct Timer {
+    double& seconds;
+    Clock::time_point start = Clock::now();
+    ~Timer() { seconds += std::chrono::duration<double>(Clock::now()-start).count(); }
+};
+struct Halt { solver::Status status; };
+class Control {
+public:
+    Control(const solver::Limits& limits, std::stop_token stop, solver::Result& result)
+        : limits_(limits), stop_(stop), result_(result) {}
+    void check() const { if (stop_.stop_requested()) throw Halt{solver::Status::cancelled}; }
+    template<class F> void perform(std::uint64_t steps, F operation) {
+        check();
+        if (steps > limits_.work_steps - result_.statistics.work_steps) throw Halt{solver::Status::work_limit};
+        operation(); result_.statistics.work_steps += steps; check();
+    }
+    void step() { perform(1, [] {}); }
+private:
+    const solver::Limits& limits_;
+    std::stop_token stop_;
+    solver::Result& result_;
 };
 
-OpenClSolver::OpenClSolver() : OpenClSolver(SolverOptions{}) {}
+struct Plan {
+    unsigned edges, bits, buckets, shards, shard_buckets, capacity_a, capacity_b, capacity, slots;
+    std::uint64_t a_bytes, b_bytes, device_bytes, host_bytes;
+};
+Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& options) {
+    if(graph.edge_bits<6 || graph.edge_bits>29 || !limits.work_steps ||
+       !limits.max_solutions || limits.max_solutions>64)
+        throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
+    if(options.ordinal<0 || !options.trim_rounds || options.trim_rounds>256 ||
+       !options.survivor_capacity || options.survivor_capacity>(1u<<20) ||
+       options.chunk_edges<64 || options.chunk_edges>(1u<<20) || options.chunk_edges%64)
+        throw std::invalid_argument("invalid OpenCL device, trim, capacity or aligned chunk option");
+    Plan p{};
+    p.edges=1u<<graph.edge_bits;p.bits=std::min(graph.edge_bits,14u);
+    unsigned nodes=1u<<p.bits;
+    p.buckets=p.edges>>p.bits;p.shards=std::min(4u,p.buckets);p.shard_buckets=p.buckets/p.shards;
+    p.capacity_a=nodes+nodes/16; // bounded 6.25% initial bucket headroom
+    p.capacity_b=3*nodes/4; // first peel retains ~63.2%; runtime overflow is fatal
+    p.capacity=std::min(p.edges,options.survivor_capacity);
+    p.slots=1;while(p.slots<2*p.capacity) p.slots*=2;
+    p.a_bytes=8ULL*p.buckets*p.capacity_a;p.b_bytes=8ULL*p.buckets*p.capacity_b;
+    // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records.
+    p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots;
+    // Recovery records 12C + labels 8C + heads 8C + links 16C + visited 2C.
+    p.host_bytes=46ULL*p.capacity+limits.max_solutions*sizeof(solver::Candidate);
+    return p;
+}
+constexpr auto nil = std::numeric_limits<std::uint32_t>::max();
+struct Link { std::uint32_t next, to; };
+// Sorted original IDs make discovery independent of GPU compaction scheduling.
+// Exact endpoint compression (no hashing collisions) bounds host storage by survivors.
+class Recovery {
+public:
+    Recovery(Survivor* records, std::uint32_t count, const solver::Job& job,
+             const solver::Limits& limits, solver::Result& result, Control& control)
+        : records_(records), count_(count), job_(job), limits_(limits), result_(result), control_(control),
+          labels_(std::make_unique<std::uint32_t[]>(2ULL*count)),
+          heads_(std::make_unique<std::uint32_t[]>(2ULL*count)),
+          links_(std::make_unique<Link[]>(2ULL*count)),
+          visited_(std::make_unique<std::uint8_t[]>(2ULL*count)) {}
+    void run() {
+        control_.check();
+        std::sort(records_, records_ + count_, [](auto a, auto b) { return a.id < b.id; });
+        const auto n = std::uint32_t{1} << job_.graph.edge_bits;
+        for (std::uint32_t i = 0; i < count_; ++i) {
+            control_.step();
+            const auto& edge = records_[i];
+            if (edge.id >= n || edge.u >= n || edge.v >= n || (i && edge.id == records_[i-1].id))
+                throw Error(ErrorCode::driver, "GPU returned invalid/duplicate survivor IDs or endpoints");
+            labels_[2ULL*i] = edge.u; labels_[2ULL*i+1] = edge.v + n;
+        }
+        std::sort(labels_.get(), labels_.get() + 2ULL*count_);
+        const auto end = std::unique(labels_.get(), labels_.get() + 2ULL*count_);
+        const auto nodes = static_cast<std::uint32_t>(end - labels_.get());
+        std::fill_n(heads_.get(), 2ULL*count_, nil);
+        for (std::uint32_t i = 0; i < count_; ++i) {
+            control_.step();
+            const auto& edge = records_[i];
+            const auto u = static_cast<std::uint32_t>(std::lower_bound(labels_.get(), end, edge.u) - labels_.get());
+            const auto v = static_cast<std::uint32_t>(std::lower_bound(labels_.get(), end, edge.v+n) - labels_.get());
+            if (u >= nodes || v >= nodes) throw Error(ErrorCode::driver, "Endpoint compression failed");
+            if (heads_[u] != nil && heads_[v] != nil) {
+                path_[0] = edge.id;
+                search(1, u, v);
+            }
+            links_[2ULL*i] = {heads_[u], v}; heads_[u] = 2*i;
+            links_[2ULL*i+1] = {heads_[v], u}; heads_[v] = 2*i+1;
+        }
+    }
+private:
+    void search(unsigned length, std::uint32_t u, std::uint32_t destination) {
+        control_.step();
+        if (visited_[u]) return;
+        if (u == destination) {
+            if (length == solver::Graph::cycle_size) {
+                solver::Candidate candidate{job_.identity, job_.nonce, path_};
+                std::sort(candidate.edges.begin(), candidate.edges.end());
+                if (solver::validate_candidate(job_, candidate) != c29s::Error::ok ||
+                    (job_.graph.mainnet_parameters() && !c29s::verify(job_.pre_pow, job_.nonce, candidate.edges)))
+                    throw Error(ErrorCode::driver, "Recovered GPU proof failed independent CPU verification");
+                result_.candidates.push_back(candidate);
+                if (result_.candidates.size() == limits_.max_solutions) throw Halt{solver::Status::solution_limit};
+            }
+            return;
+        }
+        if (length == solver::Graph::cycle_size) return;
+        visited_[u] = 1;
+        for (auto link = heads_[u]; link != nil; link = links_[link].next) {
+            path_[length] = records_[link/2].id;
+            search(length+1, links_[link].to, destination);
+        }
+        visited_[u] = 0;
+    }
+    Survivor* records_;
+    std::uint32_t count_;
+    const solver::Job& job_;
+    const solver::Limits& limits_;
+    solver::Result& result_;
+    Control& control_;
+    std::unique_ptr<std::uint32_t[]> labels_, heads_;
+    std::unique_ptr<Link[]> links_;
+    std::unique_ptr<std::uint8_t[]> visited_;
+    c29s::Proof path_{};
+};
+#ifdef TST_HAS_OPENCL
+void checked(cl_int rc,const char* op) {
+    if(rc==CL_SUCCESS) return;
+    throw Error(rc==CL_MEM_OBJECT_ALLOCATION_FAILURE || rc==CL_OUT_OF_RESOURCES || rc==CL_OUT_OF_HOST_MEMORY
+                ? ErrorCode::memory_limit : ErrorCode::driver,op,rc);
+}
+struct Resources {
+    Plan p;
+    std::shared_ptr<CleanupStatus> cleanup=std::make_shared<CleanupStatus>();
+    std::unique_ptr<Session> session;
+    std::array<Buffer,4> a,b;
+    Buffer ca,cb,status,tail,table,records;
+    cl_command_queue queue=nullptr;
+    cl_program program=nullptr;
+    cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
+    unsigned pending=0;
+    solver::Statistics* stats=nullptr;
+    void record(cl_int rc) noexcept {
+        if(rc!=CL_SUCCESS) {cleanup->failures.fetch_add(1);cleanup->last_native_error.store(rc);}
+    }
+    ~Resources() {close();}
+    void close() noexcept {
+        if(queue) record(clFinish(queue));
+        for(auto k:{generate,trim,gather,hash,recover}) if(k) record(clReleaseKernel(k));
+        generate=trim=gather=hash=recover=nullptr;
+        if(program) record(clReleaseProgram(program));
+        program=nullptr;
+        if(queue) record(clReleaseCommandQueue(queue));
+        queue=nullptr;
+        // Release buffers before context. Failures remain observable by caller.
+        a={};b={};ca={};cb={};status={};tail={};table={};records={};session.reset();
+    }
+    static cl_mem mem(const Buffer& b) {return reinterpret_cast<cl_mem>(b.address());}
+    cl_mem plane(const std::array<Buffer,4>& buffers,unsigned i) {
+        return mem(buffers[i<p.shards ? i : 0]);
+    }
+    void init(const Plan& next,const SolverOptions& opts,solver::Statistics& s,Control& control) {
+        p=next;stats=&s;
+        auto driver=native_driver();
+        std::vector<DeviceInfo> devices;
+        {Timer t{s.context_seconds};devices=detect(*driver);}
+        control.check();
+        if(opts.pci_bus_id.empty()) throw Error(ErrorCode::invalid_device,"native execution requires --pci-bus identity");
+        auto found=std::find_if(devices.begin(),devices.end(),[&](const auto& d) {return d.pci_bus_id==opts.pci_bus_id;});
+        if(found==devices.end()) throw Error(ErrorCode::invalid_device,"PCI identity absent from AMD OpenCL devices");
+        if(found->name.find("Frontier")!=std::string::npos)
+            throw Error(ErrorCode::invalid_device,"Frontier Edition execution is prohibited");
+        if(found->max_work_group_size<256 || found->local_mem_bytes<5120)
+            throw Error(ErrorCode::invalid_device,"solver requires workgroups of 256 and 5 KiB LDS");
+        if(found->max_allocation_bytes && std::max(p.a_bytes,p.b_bytes)/p.shards>found->max_allocation_bytes)
+            throw Error(ErrorCode::memory_limit,"endpoint plane exceeds CL_DEVICE_MAX_MEM_ALLOC_SIZE");
+        {Timer t{s.context_seconds};
+            session=std::make_unique<Session>(driver,found->ordinal,
+                    AllocationPolicy{p.device_bytes,opts.reserve_bytes},std::stop_token{},cleanup);
+        }
+        control.check();
+        auto context=reinterpret_cast<cl_context>(session->context());
+        cl_device_id device{};
+        checked(clGetContextInfo(context,CL_CONTEXT_DEVICES,sizeof(device),&device,nullptr),"OpenCL context identity");
+        cl_int rc=0;
+        {Timer t{s.initialization_seconds};
+            queue=clCreateCommandQueueWithProperties(context,device,nullptr,&rc);checked(rc,"OpenCL queue");
+            const char* source=tst_opencl_source;
+            program=clCreateProgramWithSource(context,1,&source,nullptr,&rc);checked(rc,"OpenCL program");
+            std::string build_options="-cl-std=CL1.2";
+#ifdef TST_OPENCL_COMPILER_INCLUDE_DIR
+            build_options+=" -I\"" TST_OPENCL_COMPILER_INCLUDE_DIR "\"";
+#endif
+            rc=clBuildProgram(program,1,&device,build_options.c_str(),nullptr,nullptr);
+            if(rc!=CL_SUCCESS) {
+                std::size_t bytes=0;clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&bytes);
+                std::string log(bytes,'\0');clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,bytes,log.data(),nullptr);
+                throw Error(ErrorCode::driver,"OpenCL kernel build: "+log,rc);
+            }
+            const char* names[]={"generate","trim","gather","build_hash","recover"};
+            cl_kernel* kernels[]={&generate,&trim,&gather,&hash,&recover};
+            for(unsigned i=0;i<5;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
+        }
+        control.check();
+        {Timer t{s.allocation_seconds};
+            for(unsigned i=0;i<p.shards;++i) {
+                a[i]=session->allocate(p.a_bytes/p.shards);b[i]=session->allocate(p.b_bytes/p.shards);
+            }
+            ca=session->allocate(4ULL*p.buckets);cb=session->allocate(4ULL*p.buckets);
+            status=session->allocate(8);tail=session->allocate(8ULL*p.capacity);
+            table=session->allocate(4ULL*p.slots);records=session->allocate(12ULL*p.capacity);
+        }
+        control.check();
+    }
+    template<class... Args> void args(cl_kernel k,const Args&... values) {
+        cl_uint index=0; (checked(clSetKernelArg(k,index++,sizeof(values),&values),"OpenCL kernel argument"),...);
+    }
+    void fill(const Buffer& b,unsigned value,std::uint64_t bytes=0,std::size_t offset=0) {
+        checked(clEnqueueFillBuffer(queue,mem(b),&value,4,offset,bytes ? static_cast<std::size_t>(bytes):
+                    static_cast<std::size_t>(b.size()),0,nullptr,nullptr),"OpenCL fill");
+    }
+    void sync() {
+        Timer t{stats->synchronization_seconds};
+        checked(clFinish(queue),"OpenCL finish");++stats->synchronizations;pending=0;
+    }
+    void read(const Buffer& buffer,void* dst,std::size_t bytes) {
+        Timer t{stats->transfer_seconds};
+        checked(clEnqueueReadBuffer(queue,mem(buffer),CL_TRUE,0,bytes,dst,0,nullptr,nullptr),"OpenCL read");
+        ++stats->transfers;
+    }
+    unsigned check() {
+        sync();unsigned values[2]{};read(status,values,sizeof(values));
+        if(values[0]) throw Error(ErrorCode::overflow,"OpenCL bucket, survivor or hash overflow; graph discarded");
+        return values[1];
+    }
+    void launch(cl_kernel k,std::size_t items) {
+        std::size_t local=256,global=((items+local-1)/local)*local;
+        checked(clEnqueueNDRangeKernel(queue,k,1,nullptr,&global,&local,0,nullptr,nullptr),"OpenCL dispatch");
+        ++pending;
+    }
+    void batch(Control& control) {
+        if(pending>=8) {check();control.check();}
+    }
+    void generated(cl_kernel kernel,const c29s::Keys& keys,unsigned begin,unsigned count,bool recovery) {
+        unsigned mask=p.edges-1;
+        if(recovery) args(kernel,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
+                         mem(tail),mem(table),p.slots,mem(records),p.capacity,mem(status));
+        else args(kernel,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
+                  plane(a,0),plane(a,1),plane(a,2),plane(a,3),mem(ca),p.capacity_a,p.bits,p.shard_buckets,mem(status));
+        launch(kernel,count/64);
+    }
+    std::unique_ptr<Survivor[]> execute(const solver::Job& job,const SolverOptions& opts,
+                Control& control,solver::Result& result) {
+        auto& s=result.statistics;stats=&s;
+        s.device_payload_bytes=p.device_bytes;s.host_payload_bytes=p.host_bytes;
+        s.workspace_peak_bytes=p.device_bytes+p.host_bytes;
+        const auto keys=c29s::derive_keys(job.pre_pow,job.nonce);
+        unsigned live=p.edges;
+        fill(ca,0);fill(cb,0);fill(status,0);
+        {Timer t{s.generation_seconds};
+            for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
+                unsigned count=std::min(opts.chunk_edges,p.edges-first);
+                control.perform(count,[&]{generated(generate,keys,first,count,false);batch(control);});
+                s.edges_generated+=count;
+            }
+            check();control.check();
+        }
+        auto* src=&a;auto* dst=&b;auto* counts=&ca;auto* out_counts=&cb;
+        unsigned in_cap=p.capacity_a,out_cap=p.capacity_b,side=0,stable=0;
+        {Timer t{s.trimming_seconds};
+            for(unsigned pass=0;pass<2*opts.trim_rounds;++pass) {
+                control.check();fill(*out_counts,0);fill(status,0,4,4);
+                for(unsigned first=0;first<p.buckets;first+=1024) {
+                    unsigned groups=std::min(1024u,p.buckets-first);
+                    control.perform(groups,[&]{
+                        args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                             plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
+                             mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
+                        launch(trim,256ULL*groups);batch(control);
+                    });
+                }
+                unsigned removed=check();control.check();
+                if(removed>live) throw Error(ErrorCode::driver,"OpenCL removed population mismatch");
+                live-=removed;stable=removed ? 0 : stable+1;
+                std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;++s.trim_passes;
+                if(stable==2 || !live) break;
+            }
+        }
+        s.survivors=live;
+        if(live>p.capacity) throw Error(ErrorCode::overflow,"OpenCL survivor capacity exceeded; graph discarded");
+        auto output=std::make_unique<Survivor[]>(live);
+        {Timer t{s.recovery_seconds};
+            fill(status,0,4,4);
+            if(live) {
+                for(unsigned first=0;first<p.buckets;first+=1024) {
+                    control.perform(std::min(1024u,p.buckets-first),[&]{
+                        args(gather,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                             mem(*counts),in_cap,first,mem(tail),p.capacity,p.shard_buckets,mem(status));
+                        launch(gather,256ULL*std::min(1024u,p.buckets-first));batch(control);
+                    });
+                }
+                if(check()!=live) throw Error(ErrorCode::driver,"OpenCL tail population mismatch");
+                control.check();fill(table,0xffffffffu);
+                args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live);
+                check();control.check();fill(status,0,4,4);
+                for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
+                    unsigned count=std::min(opts.chunk_edges,p.edges-first);
+                    control.perform(count,[&]{generated(recover,keys,first,count,true);batch(control);});
+                }
+                if(check()!=live) throw Error(ErrorCode::driver,"OpenCL recovered population mismatch");
+                control.check();read(records,output.get(),12ULL*live);
+            } else {check();control.check();}
+        }
+        return output;
+    }
+};
+#else
+struct Resources {};
+#endif
+} // namespace
+struct OpenClSolver::Configuration {
+    SolverOptions options;
+    mutable std::mutex mutex;
+    mutable std::unique_ptr<Resources> resources;
+};
+bool kernels_built() noexcept {
+#ifdef TST_HAS_OPENCL
+    return true;
+#else
+    return false;
+#endif
+}
+OpenClSolver::OpenClSolver():OpenClSolver(SolverOptions{}) {}
 OpenClSolver::OpenClSolver(const SolverOptions& options) {
-    auto config = std::make_shared<Configuration>();
-    config->options = options;
-    config->driver = native_driver();  // throws not_built when TST_HAS_OPENCL absent
-    configuration_ = std::move(config);
+    plan({}, {}, options); // options validated without loading/initializing a driver
+    auto config=std::make_shared<Configuration>();config->options=options;
+    configuration_=std::move(config);
 }
-OpenClSolver::~OpenClSolver() = default;
-double OpenClSolver::release_resources() const { return 0.0; }
-
-std::uint64_t OpenClSolver::memory_required(solver::Graph graph, const solver::Limits&) const {
-    // Phase 3a estimate: two edge-endpoint buffers × 4 bytes/entry
-    return 2ULL * (1ULL << graph.edge_bits) * 4;
+OpenClSolver::~OpenClSolver()=default;
+double OpenClSolver::release_resources() const {
+    auto start=Clock::now();std::lock_guard lock(configuration_->mutex);
+#ifdef TST_HAS_OPENCL
+    if(auto& r=configuration_->resources;r) {
+        auto cleanup=r->cleanup;r.reset();
+        if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL cleanup failed",cleanup->last_native_error.load());
+    }
+#endif
+    return std::chrono::duration<double>(Clock::now()-start).count();
 }
-
-solver::Result OpenClSolver::solve(const solver::Job&, const solver::Limits&,
-                                    std::stop_token stop) const {
-    if (stop.stop_requested()) return {solver::Status::cancelled, {}, {}};
-    solver::Result result;
-    result.status = solver::Status::complete;
-    result.statistics.graphs_started = 1;
-    result.statistics.graphs_completed = kernels_built() ? 1 : 0;
+std::uint64_t OpenClSolver::memory_required(solver::Graph graph,const solver::Limits& limits) const {
+    auto p=plan(graph,limits,configuration_->options);return p.device_bytes+p.host_bytes;
+}
+solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& limits,std::stop_token stop) const {
+    const auto p=plan(job.graph,limits,configuration_->options);
+    if(job.pre_pow.size()>c29s::max_pre_pow_bytes) throw std::invalid_argument("pre_pow exceeds verifier bound");
+    solver::Result result;Timer elapsed{result.statistics.elapsed_seconds};
+    if(stop.stop_requested()) {result.status=solver::Status::cancelled;return result;}
+    if(p.device_bytes+p.host_bytes>limits.memory_bytes) {result.status=solver::Status::memory_limit;return result;}
+#ifndef TST_HAS_OPENCL
+    throw Error(ErrorCode::not_built,"OpenCL kernels not built; configure TST_ENABLE_OPENCL=ON");
+#else
+    std::unique_lock lock(configuration_->mutex,std::try_to_lock);
+    if(!lock) throw Error(ErrorCode::invalid_request,"one solve at a time per OpenCL solver");
+    Control control(limits,stop,result);
+    auto& r=configuration_->resources;
+    try {
+        control.check();
+        if(r && (r->p.edges!=p.edges || r->p.capacity!=p.capacity)) {
+            auto cleanup=r->cleanup;r.reset();
+            if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL previous cleanup failed");
+        }
+        if(!r) {
+            auto next=std::make_unique<Resources>();
+            next->init(p,configuration_->options,result.statistics,control);
+            r=std::move(next);
+        } else {r->p=p;result.statistics.resources_reused=true;}
+        result.candidates.reserve(limits.max_solutions);
+        result.statistics.graphs_started=1;
+        auto survivors=r->execute(job,configuration_->options,control,result);
+        {Timer t{result.statistics.cpu_recovery_seconds};
+            Recovery recovery(survivors.get(),static_cast<unsigned>(result.statistics.survivors),job,limits,result,control);
+            // Records are independently range-checked and proofs rehashed on CPU.
+            recovery.run();
+        }
+        if(configuration_->options.survivor_observer) {
+            control.check();configuration_->options.survivor_observer({survivors.get(),static_cast<std::size_t>(result.statistics.survivors)});
+        }
+        control.check();result.statistics.graphs_completed=1;
+    } catch(const Halt& halt) {result.status=halt.status;}
+      catch(const std::bad_alloc&) {result.status=solver::Status::memory_limit;}
+      catch(...) {
+        // Drain before destroying any kernel/buffer, including failed enqueue paths.
+        auto cleanup=r ? r->cleanup : nullptr;r.reset();
+        if(cleanup && cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL cleanup failed after solver error",cleanup->last_native_error.load());
+        throw;
+    }
+    // A partial/cancelled graph never leaves deferred work for the next graph.
+    if(r) {
+        r->sync();r->stats=nullptr;
+        if(!configuration_->options.reuse_resources) {
+            Timer t{result.statistics.teardown_seconds};auto cleanup=r->cleanup;r.reset();
+            if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL cleanup failed",cleanup->last_native_error.load());
+        }
+    }
     return result;
+#endif
 }
-
 } // namespace tst::opencl

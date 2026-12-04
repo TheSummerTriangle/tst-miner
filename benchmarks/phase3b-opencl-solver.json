@@ -1,0 +1,157 @@
+{
+  "schema": "tst-offline-benchmark-v1",
+  "phase": "3B",
+  "branch": "phase3b/opencl-solver",
+  "base_commit": "7428288f4c9a26d90a74e69974bdd453b926d10d",
+  "scope": "First functional AMD solver, one bounded synthetic graph; no live mining or steady-state comparison",
+  "environment": {
+    "gpu": "AMD Radeon RX Vega, 56 CU, 8 GiB",
+    "backend": "OpenCL C 1.2 / Rusticl OpenCL 3.0",
+    "mesa": "26.0.3-1ubuntu1",
+    "llvm": "21.1.8-6ubuntu1",
+    "compiler": "GCC 15.2.0",
+    "kernel": "Linux 7.0.0-30-generic",
+    "host_ram_bytes": 8201170944,
+    "wavefront_size": 64,
+    "local_memory_bytes": 65536,
+    "max_allocation_bytes": 2147483647,
+    "work_group_size": 256,
+    "hardware_controls_changed": false,
+    "inference_service_preserved": true,
+    "frontier_kernels_executed": false,
+    "network": "offline target; source/dependencies transferred from laptop"
+  },
+  "dependency_recovery": {
+    "package": "libclang-common-21-dev",
+    "version": "1:21.1.8-6ubuntu1",
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/l/llvm-toolchain-21/libclang-common-21-dev_21.1.8-6ubuntu1_amd64.deb",
+    "sha256": "c7188f593d77017a4ebb6fea76bb4b5180a3e5a1e7b9f0e3dbd5f5abf7e7183e",
+    "installation": "isolated extraction only; no system package installation"
+  },
+  "configuration": {
+    "edge_bits": 29,
+    "seed": 0,
+    "nonce": 41,
+    "trim_rounds": 64,
+    "trim_passes": 128,
+    "buckets": 32768,
+    "local_bits": 14,
+    "capacity_a": 17408,
+    "capacity_b": 12288,
+    "endpoint_plane_shards": 4,
+    "survivor_capacity": 262144,
+    "chunk_edges": 1048576,
+    "max_queued_dispatches": 8,
+    "memory_budget_bytes": 8589934592,
+    "reserve_bytes": 536870912,
+    "work_steps_budget": 1099511627776,
+    "max_solutions": 64,
+    "timeout_seconds": 300
+  },
+  "correctness": {
+    "graphs_started": 1,
+    "graphs_completed": 1,
+    "aborted_graphs": 0,
+    "overflowed_graphs": 0,
+    "survivors": 132054,
+    "proofs": 1,
+    "fixture": "phase2b4-synthetic-positive.txt",
+    "known_nonce_41_proof_recovered": true,
+    "official_swap_oracle_accepted": true,
+    "historical_mainnet_fixture_gate": "OPEN",
+    "submitted_shares": 0
+  },
+  "timing_seconds": {
+    "solve_including_startup": 7.782739,
+    "generation": 1.478882,
+    "trimming": 5.478868,
+    "deferred_id_recovery_and_readback": 0.533183,
+    "cpu_cycle_recovery": 0.102179,
+    "initialization": 0.047323,
+    "allocation": 0.001285,
+    "supervised_test_process": 7.847201176999988
+  },
+  "startup_inclusive_graphs_per_second": 0.1284894688104021,
+  "synchronizations": 777,
+  "memory": {
+    "device_payload_bytes": 7792230408,
+    "host_payload_bound_bytes": 12068352,
+    "sampled_peak_device_used_bytes": 7889776640,
+    "baseline_device_used_bytes": 8355840,
+    "after_cleanup_device_used_bytes": 8355840,
+    "sample_interval_seconds": 0.2
+  },
+  "sensors": {
+    "max_temperature_c": 37,
+    "sensor_names": [
+      "edge",
+      "junction",
+      "mem"
+    ],
+    "stop_c": 85,
+    "stop_policy": "minimum of 85 C and each critical threshold minus 5 C; 300-second process watchdog",
+    "power_source": "amdgpu hwmon power1_input, label PPT",
+    "sample_count": 40,
+    "mean_sampled_ppt_w": 53.25,
+    "sampled_window_ppt_energy_j": 420.5055374515191,
+    "hardware_update_interval": "unknown; readings coarse",
+    "energy_boundary": "test-process sample window; final unsampled interval omitted",
+    "board_power_w": null,
+    "wall_energy_j": null,
+    "graphs_per_joule": null
+  },
+  "validation": {
+    "native_reduced_assertions": 79,
+    "native_full_assertions": 28,
+    "backend_assertions": 33,
+    "native_build_focused_ctest_passed": 5,
+    "disabled_build_opencl_ctest_passed": 5,
+    "reduced_bits_cpu_parity": [
+      10,
+      12,
+      15,
+      16
+    ],
+    "checks": [
+      "exact survivors",
+      "proof sets",
+      "known reduced proof",
+      "two/four-shard addressing",
+      "cold and warm cancellation",
+      "reuse after cancellation",
+      "work limits",
+      "overflow rejects graph"
+    ],
+    "native_cli": {
+      "nonces": [
+        18,
+        19
+      ],
+      "graphs_completed": 2,
+      "second_graph_resources_reused": true
+    }
+  },
+  "unsuccessful_setup_attempts": [
+    {
+      "stage": "device preflight",
+      "outcome": "rejected before kernels: pre-existing max-workgroup query used cl_uint instead of size_t; corrected"
+    },
+    {
+      "stage": "kernel build",
+      "outcome": "missing opencl-c-base.h; matching compiler headers extracted in isolation; no graph executed"
+    }
+  ],
+  "next_measured_bottleneck": {
+    "stage": "trimming",
+    "seconds": 5.478868,
+    "fraction_of_solve": 0.7039768390023101,
+    "individual_kernel_attribution": "not measured"
+  },
+  "limits": [
+    "single cold graph, no steady-state campaign",
+    "PPT is not established board power; no efficiency claim",
+    "bucket capacities checked but not guaranteed for all jobs",
+    "no historical-mainnet or live-pool acceptance",
+    "queued work drains on cancellation; driver/JIT calls require external watchdog for hangs"
+  ]
+}

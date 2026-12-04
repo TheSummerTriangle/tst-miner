@@ -167,3 +167,17 @@ GGM3 `src/Cudacka/kernel.cu` at
 names FAIR MINING, while the root LICENSE is GPLv3. Per-file grant mapping
 remains unresolved; no GGM3 source was copied. Its Cuckarood rotation/masks
 are incompatible with Swap Cuckaroo29s and are not used.
+
+## Phase 3B AMD OpenCL solver admission
+
+| Adapted project file | Admitted upstream foundation | Selected terms and scope |
+| --- | --- | --- |
+| `src/opencl/kernels.cl` | Tromp/cuckoo `558528250f981e900e9d1b1d3fd87a741a54e6e5`, `src/cuckaroo/mean.cu`, `src/crypto/siphash.cuh`, via the project's admitted CUDA V2 adaptation | GPL-2.0-or-later alternative, distributed with project GPL-3.0-or-later additions. John Tromp (2013–2020); Jiri Vadura/photon and John Tromp (2018–2020). Chained blocks, bucket-local two-plane leaf peeling and deferred endpoint recovery; original checked appends, portable LDS reduction and 32-bit index hash. Swap rotation 21 and last-output semantics preserved. |
+| `src/opencl/solver.cpp` | Same pinned `mean.cu` and `src/cuckaroo/graph.hpp`, via admitted project host recovery | Same GPL alternative and retained notices. Exact endpoint compression and incremental 32-cycle DFS, bounded work/cancellation and independent CPU proof verification. |
+
+The [complete upstream alternative license](licenses/Tromp-LICENSE.txt) remains.
+No new upstream source, controller, binary or dependency is imported. OpenCL C
+source is embedded at configure time and compiled by the installed driver;
+headers/runtime are user-installed, not bundled. Native backend/CLI/build/test
+code is original project code. No NicolasFlamel1, GGM3 or license-gated source is
+admitted by the earlier AMD research notes.
