@@ -1,0 +1,54 @@
+{
+  "schema": "tst-amd-fan-validation-v1",
+  "scope": "explicitly authorized independent Vega64 fan-controller completion",
+  "pci_identity": {
+    "vendor": "1002",
+    "device": "687f",
+    "exact_bdf_verified": true,
+    "frontier_6863_rejected": true
+  },
+  "vendor_critical_c": {
+    "edge": 85,
+    "junction": 105,
+    "mem": 95
+  },
+  "vendor_emergency_c": {
+    "edge": 90,
+    "junction": 110,
+    "mem": 100
+  },
+  "vendor_limits_changed": false,
+  "physical_emergency_trip_triggered": false,
+  "soft_solver_stop_c": {
+    "edge": 80,
+    "junction": 85,
+    "mem": 85
+  },
+  "controller": {
+    "service": "tst-amd-fan@<verified-bdf>.service",
+    "enabled": true,
+    "healthy": true,
+    "source_sha256": "515290434c77761683184adbb67bc8333f194525bce903102d4665229533d049",
+    "unit_sha256": "1f618d68250ea01bd8e2461876cf7fed7fd13bae25139b12fc52a8f6b46e63f9",
+    "pwm_bounds": [
+      102,
+      255
+    ],
+    "initial_firmware_rpm": 706,
+    "manual_40_percent_rpm": 2375,
+    "restored_mode_on_stop": 2,
+    "mode_after_restart": 1,
+    "missing_invalid_sensor_or_stalled_fan": "100% PWM and unhealthy status; supervised GPU command stops",
+    "fan_health_maximum_age_seconds": 3,
+    "test_count": 6,
+    "benchmark_source_sha256": "3cd7ae9cb1d32854369de657d46f3e456da325e45aafe5080b30f6c29a584af9",
+    "restoration_requires_ownership_record": true,
+    "post_benchmark_finalization": "Ownership restoration guard added; curve/runtime policy unchanged; native stop/restart and CPU policy checks repeated"
+  },
+  "preservation": {
+    "frontier_fan_service": true,
+    "frontier_inference_original_process": true,
+    "clock_voltage_power_limits": true
+  },
+  "scope_of_system_changes": "one new fan-only service and its project script; no existing service/script changed"
+}

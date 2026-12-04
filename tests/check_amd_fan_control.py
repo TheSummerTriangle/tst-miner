@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 TST Miner contributors
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+spec=importlib.util.spec_from_file_location('fan',Path(__file__).parents[1]/'tools/amd_fan_control.py')
+fan=importlib.util.module_from_spec(spec);spec.loader.exec_module(fan)
+
+supervisor_spec=importlib.util.spec_from_file_location('supervisor',Path(__file__).parents[1]/'tools/opencl_supervise.py')
+supervisor=importlib.util.module_from_spec(supervisor_spec);supervisor_spec.loader.exec_module(supervisor)
+
+class FanTests(unittest.TestCase):
+    def test_bounded_curve(self):
+        self.assertEqual(fan.curve(dict(edge=25,junction=30,mem=30)),102)
+        for t in range(1,149):
+            self.assertTrue(102 <= fan.curve(dict(edge=t,junction=t,mem=t)) <= 255)
+        self.assertEqual(fan.curve(dict(edge=50,junction=90,mem=60)),255)
+        self.assertEqual(fan.curve(dict(edge=50,junction=60,mem=80)),255)
+    def test_invalid_sensors(self):
+        for values in ({},dict(edge=0,junction=50,mem=50),dict(edge=50,junction=150,mem=50)):
+            with self.assertRaises(ValueError):fan.curve(values)
+    def test_identity_rejection(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);device=root/'0000:01:00.0';device.mkdir()
+            (device/'vendor').write_text('0x1002');(device/'device').write_text('0x6863')
+            with self.assertRaises(ValueError):fan.identify(device.name,root)
+            with self.assertRaises(ValueError):fan.identify('../etc',root)
+    def test_atomic_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'status.json';fan.publish(path,dict(healthy=True))
+            self.assertIn('true',path.read_text());self.assertFalse(path.with_suffix('.tmp').exists())
+
+    def test_supervisor_fan_interlock(self):
+        with tempfile.TemporaryDirectory() as d:
+            import json
+            root=Path(d);pci='0000:01:00.0';hwmon=root/'hwmon';hwmon.mkdir()
+            (hwmon/'pwm1_enable').write_text('1');(hwmon/'fan1_input').write_text('2000');(hwmon/'pwm1').write_text('102')
+            state=dict(pci_bus=pci,monotonic=100,healthy=True,fan_rpm=2000)
+            status=root/(pci+'.json');status.write_text(json.dumps(state))
+            self.assertEqual(supervisor.validate_fan(pci,hwmon,root,100),(2000,102))
+            for change in (dict(monotonic=94),dict(healthy=False),dict(pci_bus='0000:02:00.0'),dict(fan_rpm=0)):
+                status.write_text(json.dumps(state|change))
+                with self.assertRaises(RuntimeError):supervisor.validate_fan(pci,hwmon,root,100)
+            status.write_text(json.dumps(state));(hwmon/'pwm1_enable').write_text('2')
+            with self.assertRaises(RuntimeError):supervisor.validate_fan(pci,hwmon,root,100)
+            (hwmon/'pwm1_enable').write_text('1');(hwmon/'fan1_input').write_text('0')
+            with self.assertRaises(RuntimeError):supervisor.validate_fan(pci,hwmon,root,100)
+
+    def test_restore_respects_ownership(self):
+        with tempfile.TemporaryDirectory() as d:
+            import json
+            root=Path(d);hwmon=root/'hwmon';hwmon.mkdir()
+            (hwmon/'pwm1_enable').write_text('1');(hwmon/'pwm1').write_text('102')
+            marker=root/'owner.json';status=root/'status.json';pci='0000:01:00.0'
+            self.assertFalse(fan.restore_owned(hwmon,marker,status,pci))
+            self.assertEqual((hwmon/'pwm1_enable').read_text(),'1')
+            marker.write_text(json.dumps(dict(pci_bus=pci,mode=2,pwm=24)))
+            self.assertTrue(fan.restore_owned(hwmon,marker,status,pci))
+            self.assertEqual((hwmon/'pwm1_enable').read_text(),'2')
+            self.assertEqual((hwmon/'pwm1').read_text(),'24');self.assertFalse(marker.exists())
+
+if __name__=='__main__':unittest.main()

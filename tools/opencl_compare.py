@@ -6,6 +6,8 @@
 Each arm runs nonce 40 as warmup, then measures nonces 41/42 using persistent
 resources. Event profiling is disabled to avoid timing its instrumentation cost.
 The existing supervisor enforces identity, thermal and duration limits per arm.
+--early-trim compares the accepted batched control with odd-stride execution and
+requires the independent fan controller for both paths.
 """
 import argparse
 import hashlib
@@ -52,6 +54,7 @@ def main():
     parser.add_argument('--solver', default='build/tst-opencl-solve')
     parser.add_argument('--supervisor', default='tools/opencl_supervise.py')
     parser.add_argument('--output', required=True)
+    parser.add_argument('--early-trim', action='store_true', help='compare batched control with early trimming; require independent fan')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
     output = Path(args.output)
@@ -59,10 +62,10 @@ def main():
         parser.error('output already exists; use --resume to preserve completed arms')
     receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
-                   sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+                   early_trim_comparison=args.early_trim, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
     if args.resume:
         previous=json.loads(output.read_text())
-        if any(previous[key]!=receipt[key] for key in ('binary_sha256','event_profiling','sequence','warmup_nonces','measured_nonces')):
+        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','sequence','warmup_nonces','measured_nonces')):
             parser.error('resume configuration/binary mismatch')
         receipt=previous
     for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
@@ -84,7 +87,11 @@ def main():
                        args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29', '--allow-full-size',
                        '--memory-bytes', '8589934592', '--work-steps', '1099511627776', '--max-solutions', '64',
                        '--timeout-ms', '80000', '--graphs', '3', '--nonce', '40']
-            if mode == 'batched':
+            if args.early_trim:
+                command.insert(command.index('--seconds'),'--require-fan')
+                command.append('--batched')
+                if mode=='batched':command.append('--early-trim')
+            elif mode == 'batched':
                 command.append('--batched')
             reclaim_wait=wait_for_vram(args.pci_bus)
             result = subprocess.run(command, capture_output=True, text=True, timeout=110)

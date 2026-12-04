@@ -93,6 +93,54 @@ __kernel void trim(CONST_PLANES(src),PLANES(dst),
     }
     if(!t) atomic_add(status+1,dead[0]);
 }
+// Diagnostic split of the existing trim kernel. Scratch reuses the otherwise
+// idle recovery hash allocation. Timings include materialization; not additive
+// attribution of the fused kernel. At most 512 groups fit the default scratch.
+__attribute__((reqd_work_group_size(256,1,1)))
+__kernel void trim_classify(CONST_PLANES(src),__global const uint* counts,
+    uint cap,uint bits,uint first,uint shard_buckets,uint side,
+    __global uint* scratch,__global uint* status) {
+    __local uint state[1024];
+    uint t=get_local_id(0),g=get_group_id(0),b=first+g,n=counts[b];
+    if(n>cap) {if(!t) atomic_or(status,1u);return;}
+    if(!n) return;
+    uint words=max(1u,(1u<<bits)/32),mask=(1u<<bits)-1;
+    for(uint j=t;j<2*words;j+=256) state[j]=0;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for(uint j=t;j<n;j+=256) {
+        uint2 e=load_edge(PASS(src),shard_buckets,b,cap,j);
+        uint node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
+        if(atomic_or(state+word,bit)&bit) atomic_or(state+words+word,bit);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for(uint j=t;j<2*words;j+=256) scratch[(size_t)g*1024+j]=state[j];
+}
+__attribute__((reqd_work_group_size(256,1,1)))
+__kernel void trim_filter(CONST_PLANES(src),PLANES(dst),
+    __global const uint* src_counts,__global uint* dst_counts,uint in_cap,
+    uint out_cap,uint bits,uint side,uint first,uint shard_buckets,
+    __global const uint* scratch,__global uint* status) {
+    __local uint state[1024];__local uint dead[256];
+    uint b=first+get_group_id(0),t=get_local_id(0),n=src_counts[b];
+    if(n>in_cap) {if(!t) atomic_or(status,1u);return;}
+    if(!n) return;
+    uint words=max(1u,(1u<<bits)/32),mask=(1u<<bits)-1;
+    for(uint j=t;j<2*words;j+=256) state[j]=scratch[get_group_id(0)*1024+j];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint removed=0;
+    for(uint j=t;j<n;j+=256) {
+        uint2 e=load_edge(PASS(src),shard_buckets,b,in_cap,j);
+        uint node=endpoint(e,side)&mask;
+        if((state[words+(node>>5)]>>(node&31))&1)
+            append(e,PASS(dst),dst_counts,out_cap,bits,side^1,shard_buckets,status);
+        else ++removed;
+    }
+    dead[t]=removed;barrier(CLK_LOCAL_MEM_FENCE);
+    for(uint stride=128;stride;stride>>=1) {
+        if(t<stride) dead[t]+=dead[t+stride];barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if(!t) atomic_add(status+1,dead[0]);
+}
 __kernel void gather(CONST_PLANES(src),__global const uint* counts,
     uint cap,uint first,__global uint2* tail,uint capacity,uint shard_buckets,__global uint* status) {
     uint b=first+get_group_id(0),n=counts[b];

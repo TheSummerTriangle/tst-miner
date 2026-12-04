@@ -144,6 +144,11 @@ if(BUILD_TESTING)
         COMMAND tst-consensus-tests --positive-fixture ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/swap-positive.txt)
     set_tests_properties(authoritative-positive-fixtures PROPERTIES TIMEOUT 30)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME amd-fan-controller-policy COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_amd_fan_control.py)
+        set_tests_properties(amd-fan-controller-policy PROPERTIES TIMEOUT 10)
+    endif()
     add_test(NAME independent-arithmetic-and-cli
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli.py
         $<TARGET_FILE:tst-verify> $<TARGET_FILE:tst-consensus-tests>)

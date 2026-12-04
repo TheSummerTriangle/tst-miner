@@ -190,3 +190,14 @@ source, dependency, binary or license election changes; Phase 3B's per-file gran
 and notices remain. `src/opencl/kernels.cl` is unchanged. The CLI, profiling API,
 tests and `tools/opencl_compare.py` are original project glue. See
 [AMD execution receipt](../docs/AMD-OPENCL-BATCHING.md).
+
+## Phase 3C.2 AMD early trimming
+
+`src/opencl/kernels.cl` retains its admitted Tromp mean.cu foundation and notices.
+Diagnostic classification/filter separation is an adaptation of existing project
+code. The opt-in early layout uses original, checked odd bucket strides to reduce
+GCN5 scatter aliasing; no new upstream implementation is copied. Existing
+GPL-2.0-or-later election and full notices remain applicable. The historical Grin
+OpenCL source was inspected as research only; its FAIR MINING file header is not
+cleared and no code is imported. Fan-controller, service, test and orchestration
+additions are original GPL-3.0-or-later project code.

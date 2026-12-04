@@ -17,10 +17,21 @@ import subprocess
 import time
 
 
+def validate_fan(pci_bus,hwmon,status_root=Path('/run/tst-amd-fan'),now=None):
+    state=json.loads((status_root/(pci_bus+'.json')).read_text())
+    age=(time.monotonic() if now is None else now)-state['monotonic']
+    rpm=int((hwmon/'fan1_input').read_text())
+    if (state['pci_bus']!=pci_bus or not state['healthy'] or not 0<=age<=3 or
+        state['fan_rpm']<400 or rpm<400 or int((hwmon/'pwm1_enable').read_text())!=1):
+        raise RuntimeError('independent fan controller unhealthy, stale, or ownership/tachometer lost')
+    return rpm,int((hwmon/'pwm1').read_text())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pci-bus', required=True)
     parser.add_argument('--seconds', type=float, default=180)
+    parser.add_argument('--require-fan', action='store_true', help='require fresh independent fan-controller status')
     parser.add_argument('--thermal-c', type=float, default=85)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -44,10 +55,18 @@ def main():
                       if critical.exists() else args.thermal_c * 1000)
     power = glob.glob(str(device / 'hwmon/hwmon*/power1_input'))
     vram = device / 'mem_info_vram_used'
-    temperatures, powers, vrams = [], [], []
+    temperatures, powers, vrams, fans, pwms = [], [], [], [], []
+    labelled={Path(p.replace('_input','_label')).read_text().strip():[] for p in sensors}
+    power_labels=glob.glob(str(device/'hwmon/hwmon*/power1_label'))
+    power_label=Path(power_labels[0]).read_text().strip() if power_labels else None
     def sample():
+        if args.require_fan:
+            rpm,pwm=validate_fan(args.pci_bus,Path(sensors[0]).parent)
+            fans.append(rpm);pwms.append(pwm)
         values = [int(Path(p).read_text()) for p in sensors]
         temperatures.append(max(values) / 1000)
+        for path,value in zip(sensors,values):
+            labelled[Path(path.replace('_input','_label')).read_text().strip()].append(value/1000)
         if power:
             powers.append((time.monotonic(), int(Path(power[0]).read_text()) / 1e6))
         vrams.append(int(vram.read_text()))
@@ -74,7 +93,12 @@ def main():
     elapsed = time.monotonic() - start
     energy = sum((b[0]-a[0]) * (a[1]+b[1])/2 for a, b in zip(powers, powers[1:]))
     print(json.dumps(dict(exit_code=child.returncode, stop_reason=reason, wall_seconds=elapsed,
-                         peak_vram_bytes=max(vrams), max_temperature_c=max(temperatures),
+                         peak_vram_bytes=max(vrams),
+                         max_labelled_temperatures_c={key:max(values) for key,values in labelled.items()},
+                         independent_fan_required=args.require_fan,
+                         fan_rpm_range=[min(fans),max(fans)] if fans else None,
+                         fan_pwm_range=[min(pwms),max(pwms)] if pwms else None,
+                         power_sensor_label=power_label, max_temperature_c=max(temperatures),
                          power_sensor='GPU hwmon power1_input' if powers else None,
                          mean_sampled_power_w=statistics.fmean(p for _, p in powers) if powers else None,
                          sampled_energy_j=energy if len(powers)>1 else None,

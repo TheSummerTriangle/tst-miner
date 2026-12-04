@@ -125,7 +125,7 @@ struct Survivor {
 static_assert(sizeof(Survivor) == 12);
 
 // In-order queue event durations. Host wait overlaps device execution; do not add them.
-enum class CommandKind : unsigned { generation, trimming, gather, hash, recovery, fill, read, count };
+enum class CommandKind : unsigned { generation, trimming, gather, hash, recovery, fill, read, trim_classify, trim_filter, count };
 struct CommandProfile {
     std::uint64_t commands = 0;
     double execution_seconds = 0, maximum_seconds = 0;
@@ -154,6 +154,9 @@ struct SolverOptions {
     std::uint32_t survivor_capacity = 262144;
     bool reuse_resources = true;
     bool batched = false; // opt-in Phase 3C.1 execution; original path is control
+    bool trim_split_diagnostic = false; // first 8 passes only; reuse recovery scratch
+    bool early_trim = false; // Phase 3C.2, odd strides for GCN5 scatter locality
+    std::uint32_t diagnostic_bucket_capacity = 0; // fault injection only; zero retains planned capacities
     bool profiling = false; // optional event timestamps, no additional device buffers
     std::function<void(const ExecutionProfile&)> profile_observer;
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;

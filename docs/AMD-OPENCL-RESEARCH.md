@@ -151,3 +151,7 @@ benchmark campaign was performed after functional qualification.
 
 Phase 3C.1 retains this implementation as control and adds opt-in host execution
 batching plus event profiling. See [matched execution measurements](AMD-OPENCL-BATCHING.md).
+
+Phase 3C.2 adds opt-in [odd-stride early trimming](AMD-EARLY-TRIMMING.md) and the
+explicitly authorized [independent Vega64 fan controller](AMD-FAN-CONTROL.md).
+The batched control and historical mainnet fixture gate are preserved.

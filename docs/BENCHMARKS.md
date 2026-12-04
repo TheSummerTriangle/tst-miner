@@ -136,3 +136,7 @@ missing results with illustrative numbers that resemble measurements.
 The [Phase 3C.1 AMD execution receipt](AMD-OPENCL-BATCHING.md) records three
 short alternating warmed control/batched pairs with event diagnostics separated
 from performance timings. PPT remains distinct from total board power.
+
+The [Phase 3C.2 early-trimming receipt](AMD-EARLY-TRIMMING.md) adds three short
+alternating pairs under the same verified independent fan policy. Stride-sensitive
+GPU timing is distinguished from unmeasured cache counters; PPT is not board power.

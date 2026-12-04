@@ -48,6 +48,12 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     if(graph.edge_bits<6 || graph.edge_bits>29 || !limits.work_steps ||
        !limits.max_solutions || limits.max_solutions>64)
         throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
+    if(options.early_trim && (!options.batched || options.trim_split_diagnostic))
+        throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
+    if(options.trim_split_diagnostic && (!options.batched || !options.profiling))
+        throw std::invalid_argument("split diagnostic requires batched execution and profiling");
+    if(options.diagnostic_bucket_capacity>17408)
+        throw std::invalid_argument("diagnostic bucket capacity out of range");
     if(options.ordinal<0 || !options.trim_rounds || options.trim_rounds>256 ||
        !options.survivor_capacity || options.survivor_capacity>(1u<<20) ||
        options.chunk_edges<64 || options.chunk_edges>(1u<<20) || options.chunk_edges%64)
@@ -58,8 +64,18 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     p.buckets=p.edges>>p.bits;p.shards=std::min(4u,p.buckets);p.shard_buckets=p.buckets/p.shards;
     p.capacity_a=nodes+nodes/16; // bounded 6.25% initial bucket headroom
     p.capacity_b=3*nodes/4; // first peel retains ~63.2%; runtime overflow is fatal
+    // Odd uint2 strides reduce address aliasing in GCN5 scattered writes.
+    // Shrink one slot per bucket instead of allocating padding. Checked capacities
+    // remain explicit, and a single-bucket graph has no inter-bucket aliasing.
+    if(options.early_trim && p.buckets>1) {--p.capacity_a;--p.capacity_b;}
+    if(options.diagnostic_bucket_capacity) {
+        p.capacity_a=std::min(p.capacity_a,options.diagnostic_bucket_capacity);
+        p.capacity_b=std::min(p.capacity_b,options.diagnostic_bucket_capacity);
+    }
     p.capacity=std::min(p.edges,options.survivor_capacity);
     p.slots=1;while(p.slots<2*p.capacity) p.slots*=2;
+    if(options.trim_split_diagnostic && p.slots<1024)
+        throw std::invalid_argument("diagnostic scratch too small");
     p.a_bytes=8ULL*p.buckets*p.capacity_a;p.b_bytes=8ULL*p.buckets*p.capacity_b;
     // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records.
     p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots;
@@ -159,6 +175,7 @@ struct Resources {
     cl_command_queue queue=nullptr;
     cl_program program=nullptr;
     cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
+    cl_kernel classify=nullptr,filter=nullptr;
     unsigned pending=0,pending_bucket_groups=0,cached_count=0;
     bool queue_dirty=false;
     solver::Statistics* stats=nullptr;
@@ -203,8 +220,8 @@ struct Resources {
         if(queue) record(clFinish(queue));
         for(unsigned i=0;i<event_count;++i) if(events[i].handle) record(clReleaseEvent(events[i].handle));
         event_count=0;
-        for(auto k:{generate,trim,gather,hash,recover}) if(k) record(clReleaseKernel(k));
-        generate=trim=gather=hash=recover=nullptr;
+        for(auto k:{generate,trim,gather,hash,recover,classify,filter}) if(k) record(clReleaseKernel(k));
+        generate=trim=gather=hash=recover=classify=filter=nullptr;
         if(program) record(clReleaseProgram(program));
         program=nullptr;
         if(queue) record(clReleaseCommandQueue(queue));
@@ -241,7 +258,7 @@ struct Resources {
         checked(clGetContextInfo(context,CL_CONTEXT_DEVICES,sizeof(device),&device,nullptr),"OpenCL context identity");
         cl_int rc=0;
         {Timer t{s.initialization_seconds};
-            const cl_queue_properties properties[]={CL_QUEUE_PROPERTIES,profiling ? CL_QUEUE_PROFILING_ENABLE : 0,0};
+            const cl_queue_properties properties[]={CL_QUEUE_PROPERTIES,profiling ? static_cast<cl_queue_properties>(CL_QUEUE_PROFILING_ENABLE) : cl_queue_properties{0},0};
             queue=clCreateCommandQueueWithProperties(context,device,properties,&rc);checked(rc,"OpenCL queue");
             const char* source=tst_opencl_source;
             program=clCreateProgramWithSource(context,1,&source,nullptr,&rc);checked(rc,"OpenCL program");
@@ -255,9 +272,9 @@ struct Resources {
                 std::string log(bytes,'\0');clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,bytes,log.data(),nullptr);
                 throw Error(ErrorCode::driver,"OpenCL kernel build: "+log,rc);
             }
-            const char* names[]={"generate","trim","gather","build_hash","recover"};
-            cl_kernel* kernels[]={&generate,&trim,&gather,&hash,&recover};
-            for(unsigned i=0;i<5;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
+            const char* names[]={"generate","trim","gather","build_hash","recover","trim_classify","trim_filter"};
+            cl_kernel* kernels[]={&generate,&trim,&gather,&hash,&recover,&classify,&filter};
+            for(unsigned i=0;i<7;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
         }
         control.check();
         {Timer t{s.allocation_seconds};
@@ -315,7 +332,7 @@ struct Resources {
         std::size_t local=256,global=((items+local-1)/local)*local;
         checked(clEnqueueNDRangeKernel(queue,k,1,nullptr,&global,&local,0,nullptr,profiling ? &event : nullptr),"OpenCL dispatch");
         ++pending;++profile.kernel_dispatches;queue_dirty=true;
-        if(kind==CommandKind::trimming || kind==CommandKind::gather)
+        if(kind==CommandKind::trimming || kind==CommandKind::gather || kind==CommandKind::trim_filter)
             pending_bucket_groups+=static_cast<unsigned>(items/256);
         track(event,kind);
     }
@@ -357,13 +374,26 @@ struct Resources {
                 const auto pass_start=Clock::now();
                 const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
                 control.check();fill(*out_counts,0);fill(status,0,4,4);
-                for(unsigned first=0;first<p.buckets;first+=bucket_chunk) {
-                    unsigned groups=std::min(bucket_chunk,p.buckets-first);
+                const bool split=opts.trim_split_diagnostic && pass<8;
+                const unsigned trim_chunk=split ? std::min(512u,p.slots/1024) : bucket_chunk;
+                if(!trim_chunk) throw Error(ErrorCode::invalid_request,"diagnostic scratch too small");
+                for(unsigned first=0;first<p.buckets;first+=trim_chunk) {
+                    unsigned groups=std::min(trim_chunk,p.buckets-first);
                     control.perform(groups,[&]{
-                        args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
-                             plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
-                             mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
-                        launch(trim,256ULL*groups,CommandKind::trimming);batch(control);
+                        if(split) {
+                            args(classify,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                                mem(*counts),in_cap,p.bits,first,p.shard_buckets,side,mem(table),mem(status));
+                            launch(classify,256ULL*groups,CommandKind::trim_classify);
+                            args(filter,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                                plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
+                                mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(table),mem(status));
+                            launch(filter,256ULL*groups,CommandKind::trim_filter);batch(control);
+                        } else {
+                            args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                                 plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
+                                 mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
+                            launch(trim,256ULL*groups,CommandKind::trimming);batch(control);
+                        }
                     });
                 }
                 unsigned removed=check();control.check();

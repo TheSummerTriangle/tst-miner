@@ -328,3 +328,14 @@ existing admitted algorithm; no additional upstream source or dependency is
 imported. The [batching receipt](AMD-OPENCL-BATCHING.md) separates event diagnostics
 from matched performance measurements. Existing per-file grants/notices and the
 historical mainnet fixture gate remain unchanged.
+
+## Phase 3C.2 early trimming
+
+Pinned Tromp mean.cu and the historical Grin OpenCL implementation were inspected
+for bucket-local counting, scatter and specialized-round techniques. The latter's
+embedded FAIR MINING header remains uncleared; no code imported. The retained
+odd-stride allocation choice, diagnostic decomposition and independent fan-control
+implementation are original project additions around the existing admitted
+algorithm. Per-file scope is in [dependency admission](../third_party/README.md#phase-3c2-amd-early-trimming).
+[Measured analysis and limitations](AMD-EARLY-TRIMMING.md) distinguish source/ISA
+evidence from hardware-counter claims. No new dependency or opaque binary adopted.

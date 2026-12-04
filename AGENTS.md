@@ -26,10 +26,11 @@
 - Bind node RPC, control APIs and pool services to localhost by default. LAN
   access is opt-in to a selected interface with worker access controls; never
   silently open a firewall, enable UPnP or expose an administration endpoint.
-- GPU discovery and monitoring are read-only. Phase 3C.1 explicitly authorizes
+- GPU discovery and monitoring are read-only. Phase 3C.2 explicitly authorizes
   bounded provisional offline solver execution on the PCI-identified Vega 64,
   including kernel development; no live mining is authorized.
-  Clock, voltage, fan and power-limit changes need
+  The independent Vega 64 fan controller is explicitly authorized for Phase 3C.2.
+  Other clock, voltage, fan and power-limit changes need
   explicit hardware-control consent, bounded settings and restoration.
 - Preserve existing host safety protections and other workloads. Hardware listed
   as available is not permission to stop production or run a benchmark.
@@ -63,25 +64,27 @@
 
 ## Current checkpoint
 
-Phase 3C.1 complete on phase3c/opencl-batching from accepted a179ce0.
-Original AMD path remains default control; --batched opts into 8192-bucket
-dispatches and completion by blocking in-order status reads. --profile exposes
-OpenCL event timings; no kernel or device-buffer layout changes. Queue work
-bound remains 8192 buckets or eight generation/recovery chunks per checkpoint.
-80 optimized reduced native assertions, 32 full control capture assertions and
-41 full optimized comparison/cancel/reuse assertions pass. Exact 132,054 nonce-41
-survivors agree and official Swap accepts the known proof. Trim cancellation
-returned in 0.165027 s and subsequent reuse preserves exact survivors/proofs.
-Three alternating pairs (one warmup + two measured graphs per arm): median
-control/optimized 0.149436 / 0.180987 graphs/s (+21.11%), graph 6.691849 /
-5.525265 s, trimming 5.374488 / 4.283386 s. All pairs improve. Kernel dispatches
-5153 / 1541; clFinish 777 / 0; blocking reads 777 / 646. Device payload remains
-7,792,230,408 bytes and sampled peak VRAM is identical at 7,891,877,888 bytes.
-Next measured bottleneck: GPU trimming, concentrated in the first 32 passes.
-PPT increased; it is not established total board power. No energy-efficiency
-claim. Three native-build and five disabled-build OpenCL CTest checks pass.
-See docs/AMD-OPENCL-BATCHING.md and benchmarks/phase3c-opencl-batching.json.
-Historical mainnet fixture gate remains OPEN. No live mining, Frontier kernels,
-inference restart, hardware controls, NVIDIA worktree or infrastructure changes,
-remote internet access, new packages or main merge. Commit, push and stop;
-no further optimization or benchmark campaign authorized by this checkpoint.
+Phase 3C.2 complete on phase3c/opencl-trimming from accepted 137d7ac.
+--batched retains control; --batched --early-trim uses odd endpoint strides by
+subtracting one checked slot per multi-bucket capacity (17408/12288 ->17407/12287
+at 29 bits). No trim arithmetic, hash semantics or extra passes changed.
+Fused trim profile 3.877795 ->0.429109 s; diagnostic first-eight classification
+0.068679 s versus filter/rebucket 2.117169 s (not additive fused attribution).
+81 reduced native, 32 full control and 41 full optimized assertions pass; exact
+132,054 survivors and known nonce-41 proof agree, unchanged official Swap accepts.
+Forced bucket/survivor overflow, cancellation and persistent reuse pass.
+Three alternating pairs: median control/odd 0.181442/0.497673 graphs/s (+174.29%),
+graph 5.511402/2.009350 s, trim 4.274733/0.917306 s. All pairs improve.
+Payload 7,792,230,408/7,791,706,120 bytes; sampled peak 7,891,877,888/7,891,386,368.
+Max optimized edge/junction/memory 41/49/43 C; PPT 57.52–59.84 W whole-arm means,
+not established board power. Next GPU cost is generation/deferred-recovery SipHash.
+Independent Vega64 fan service completed with explicit user authorization: bounded
+40–100%, correct PCI binding, heartbeat/tachometer checks, tested restoration to
+firmware automatic mode. Fan policy has six CPU tests. Four native-build/six
+SDK-disabled focused checks pass. See docs/AMD-EARLY-TRIMMING.md,
+docs/AMD-FAN-CONTROL.md and benchmark/safety JSON receipts.
+MCP workers were offline/unreachable with queued ownership preserved; unique
+supervisor/task recorded, no unverified worker dispatched. Target remained offline;
+Frontier fan/inference preserved. No live mining, NV changes, main merge, other
+hardware controls or unrelated infrastructure changes. Historical mainnet fixture
+gate OPEN. Commit, push and stop; no further optimization/benchmark authorized.
