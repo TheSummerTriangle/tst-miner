@@ -215,6 +215,16 @@ void bounds() {
           vdp.total_bytes()<12884901888ULL,"V2 domain trim memory feasibility within 12 GiB");
     SolverOptions v2d_bad=v2d; v2d_bad.domain_bits=16;
     invalid([&] {memory_plan({29},{},v2d_bad);});
+    SolverOptions v2m=v2; v2m.magazine_trim=true;
+    const auto vmp=memory_plan({29},{},v2m);
+    check(vmp.magazine_trim && !vmp.domain_trim && vmp.total_bytes()<12884901888ULL,
+          "V2 magazine trim memory feasibility within 12 GiB");
+    // smem feasibility: 2*words*4 + align4(cap_a*2) + 64*(4+4*8) + 32 <= 48*1024
+    { const unsigned words=(1u<<vmp.local_bits)/32u;
+      const unsigned smem=2u*words*4u+((vmp.capacity_a*2u+3u)&~3u)+64u*4u+64u*4u*8u+32u;
+      check(smem<=49152u,"V2 magazine trim shared memory fits within 48 KiB"); }
+    SolverOptions v2md=v2; v2md.domain_trim=true; v2md.magazine_trim=true;
+    invalid([&] {memory_plan({29},{},v2md);});
     h.options.v2=true;
     limit={};limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"V2 escaped memory preflight");
@@ -427,6 +437,7 @@ void native_reduced(int ordinal) {
     });
     SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     if (options.v2 && std::getenv("TST_CUDA_TEST_DOMAIN")) { options.domain_trim=true; }
+    if (options.v2 && std::getenv("TST_CUDA_TEST_MAGAZINE")) { options.magazine_trim=true; }
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });

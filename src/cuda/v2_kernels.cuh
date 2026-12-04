@@ -3,6 +3,8 @@
 // Bucket-local two-plane classification and alternating endpoint rebucketing
 // adapted from mean.cu, (c) 2018-2020 Jiri Vadura (photon) and John Tromp.
 // GPL-2.0-or-later alternative selected; see third_party/README.md.
+#define V2_MAG_DEPTH 4   // edges per shared-memory magazine slot
+#define V2_DOMAIN_W  64  // output buckets per magazine sweep
 // Unlike upstream's clamped writes, any capacity failure invalidates the graph.
 __device__ unsigned long long v2_key(Edge e) {
     return static_cast<unsigned long long>(e.u) | (static_cast<unsigned long long>(e.v)<<32);
@@ -118,6 +120,87 @@ __global__ void tst_v2_trim_domain(const Edge* src,Edge* dst,
         if(!(t&31)) reduction[t/32]=dead;
         __syncthreads();
         if(!t) {unsigned sum=0;for(unsigned j=0;j<8;++j) sum+=reduction[j];atomicAdd(removed,sum);}
+    }
+}
+// Single-pass magazine trim: classify once, cache destination buckets in shared
+// memory (uint16), then sweep all destination domains over that cache without
+// re-reading source from global memory.  Avoids the 512× global-memory source
+// rescan of the domain-pass prototype.  Dynamic shared memory layout (bytes):
+//   [0, 2*words*4)                 state — seen and degree-2 planes
+//   [2*words*4, +align2(in_cap*2)) dest_cache — alive→dest bucket, dead→0xFFFF
+//   [+V2_DOMAIN_W*4)               mag_count[V2_DOMAIN_W]
+//   [+V2_DOMAIN_W*V2_MAG_DEPTH*8)  magazine[V2_DOMAIN_W][V2_MAG_DEPTH]
+//   [+8*4)                         reduction[8]
+// Caller must supply sharedMemBytes = 2*words*4 + align2(in_cap*2)
+//   + V2_DOMAIN_W*(4 + V2_MAG_DEPTH*8) + 32.
+__global__ void tst_v2_trim_magazine(const Edge* src,Edge* dst,
+    const unsigned* src_counts,unsigned* dst_counts,
+    unsigned in_cap,unsigned out_cap,unsigned bits,unsigned side,
+    unsigned first,unsigned buckets,unsigned* error,unsigned* removed) {
+    extern __shared__ unsigned char smem[];
+    const unsigned words=(1u<<bits)/32u;
+    unsigned*  state      =reinterpret_cast<unsigned*>(smem);
+    uint16_t*  dest_cache =reinterpret_cast<uint16_t*>(state+2u*words);
+    const unsigned cache_stride=(in_cap*2u+3u)&~3u;
+    unsigned*  mag_count  =reinterpret_cast<unsigned*>(
+                               reinterpret_cast<unsigned char*>(dest_cache)+cache_stride);
+    Edge*      magazine   =reinterpret_cast<Edge*>(mag_count+V2_DOMAIN_W);
+    unsigned*  reduction  =reinterpret_cast<unsigned*>(magazine+V2_DOMAIN_W*V2_MAG_DEPTH);
+    unsigned b=first+blockIdx.x,t=threadIdx.x,n=src_counts[b];
+    if(n>in_cap) { if(!t) atomicExch(error,1u); return; }
+    if(!n) return;
+    const unsigned mask=(1u<<bits)-1u;
+    // Pass 1: classification
+    for(unsigned j=t;j<2u*words;j+=256) state[j]=0;
+    __syncthreads();
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
+        if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
+    }
+    __syncthreads();
+    // Pass 2: fill dest_cache; count dead
+    unsigned dead=0;
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask;
+        if((state[words+(node>>5)]>>(node&31))&1u)
+            dest_cache[j]=static_cast<uint16_t>(endpoint(e,side^1u)>>bits);
+        else { dest_cache[j]=0xFFFFu; ++dead; }
+    }
+    for(unsigned d=16;d;d/=2) dead+=__shfl_down_sync(0xffffffffu,dead,d);
+    if(!(t&31u)) reduction[t/32u]=dead;
+    __syncthreads();
+    if(!t) { unsigned sum=0;for(unsigned j=0;j<8u;++j) sum+=reduction[j];atomicAdd(removed,sum); }
+    __syncthreads();
+    // Domain sweep: scan dest_cache (shared memory) + magazine flush per domain
+    for(unsigned d_low=0;d_low<buckets;d_low+=V2_DOMAIN_W) {
+        if(t<V2_DOMAIN_W) mag_count[t]=0;
+        __syncthreads();
+        for(unsigned j=t;j<n;j+=256) {
+            unsigned dc=dest_cache[j];
+            if(dc==0xFFFFu||dc<d_low||dc>=d_low+V2_DOMAIN_W) continue;
+            unsigned d_local=dc-d_low;
+            unsigned slot=atomicAdd(mag_count+d_local,1u);
+            if(slot<V2_MAG_DEPTH)
+                magazine[d_local*V2_MAG_DEPTH+slot]=
+                    src[static_cast<unsigned long long>(b)*in_cap+j];
+            else atomicExch(error,1u);
+        }
+        __syncthreads();
+        if(t<V2_DOMAIN_W) {
+            unsigned count=mag_count[t];
+            if(count) {
+                unsigned d_full=d_low+t;
+                unsigned base=atomicAdd(dst_counts+d_full,count);
+                if(base+count>out_cap) { atomicExch(error,1u); }
+                else {
+                    unsigned long long dst_base=static_cast<unsigned long long>(d_full)*out_cap+base;
+                    for(unsigned k=0;k<count;++k) dst[dst_base+k]=magazine[t*V2_MAG_DEPTH+k];
+                }
+            }
+        }
+        __syncthreads();
     }
 }
 __global__ void tst_v2_hash(const Edge* src,const unsigned* counts,unsigned cap,

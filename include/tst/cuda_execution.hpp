@@ -17,13 +17,15 @@ struct SolverOptions {
     std::uint32_t chunk_edges = 1u << 20; // bounded launch/stop-check interval
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
     bool v2 = false; // checked bucket-resident endpoint pipeline; V1 remains default
-    bool domain_trim = false; // restrict each trim block to 64 output buckets (phase2e prototype)
-    unsigned domain_bits = 6; // log2 of output buckets per domain (2^6 = 64)
+    bool domain_trim = false;   // restrict each trim block to 64 output buckets (phase2e.1)
+    unsigned domain_bits = 6;  // log2 of output buckets per domain (2^6 = 64)
+    bool magazine_trim = false; // single-pass trim: cache dest in SMEM, sweep domains
 };
 struct MemoryPlan {
     bool v2 = false;
     unsigned local_bits = 0, capacity_a = 0, capacity_b = 0, hash_slots = 0;
     bool domain_trim = false; unsigned domain_bits = 0;
+    bool magazine_trim = false;
     std::uint64_t edge_bytes = 0, alive_bytes = 0;
     bool fused_rebucket = false; // fuse next histogram into direct endpoint filter
     bool endpoint_locality = false;

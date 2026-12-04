@@ -159,12 +159,15 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
         while (plan.hash_slots<2*plan.survivor_capacity) plan.hash_slots*=2;
         plan.degree_bytes=8ULL*plan.hash_slots+8ULL*plan.buckets+4;
         plan.device_bytes=plan.edge_bytes+plan.alive_bytes+plan.degree_bytes+12ULL*plan.survivor_capacity+4;
+        if (options.domain_trim && options.magazine_trim)
+            throw std::invalid_argument("domain_trim and magazine_trim are mutually exclusive");
         if (options.domain_trim) {
             const auto domain_width=1u<<options.domain_bits;
             if (domain_width>plan.buckets)
                 throw std::invalid_argument("domain_bits yields more output buckets than V2 has buckets");
             plan.domain_trim=true; plan.domain_bits=options.domain_bits;
         }
+        if (options.magazine_trim) plan.magazine_trim=true;
     }
     return plan;
 }
@@ -259,7 +262,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket || resources->plan.domain_trim!=plan.domain_trim || resources->plan.domain_bits!=plan.domain_bits)) {
+        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket || resources->plan.domain_trim!=plan.domain_trim || resources->plan.domain_bits!=plan.domain_bits || resources->plan.magazine_trim!=plan.magazine_trim)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }

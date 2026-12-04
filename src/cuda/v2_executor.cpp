@@ -29,6 +29,7 @@ public:
             checked(cuModuleGetFunction(&generate_,module_,"tst_v2_generate"),"V2 generate");
             checked(cuModuleGetFunction(&trim_,module_,"tst_v2_trim"),"V2 trim");
             checked(cuModuleGetFunction(&trim_domain_,module_,"tst_v2_trim_domain"),"V2 trim_domain");
+            checked(cuModuleGetFunction(&trim_magazine_,module_,"tst_v2_trim_magazine"),"V2 trim_magazine");
             checked(cuModuleGetFunction(&hash_,module_,"tst_v2_hash"),"V2 hash");
             checked(cuModuleGetFunction(&recover_,module_,"tst_v2_recover"),"V2 recover");
             checked(cuStreamCreate(&stream_,CU_STREAM_NON_BLOCKING),"V2 stream");
@@ -78,7 +79,19 @@ public:
         // Issue deferred trim: all buckets in one launch, avoiding empty late-bucket overhead.
         if(filtering_ && deferred_trim_) {
             unsigned zero=0;
-            if(p_.domain_trim) {
+            if(p_.magazine_trim) {
+                // Single-pass: classify once, cache dests in SMEM, sweep domains.
+                // smem = state(2*words*4) + dest_cache(align4(cap*2))
+                //      + mag_count(64*4) + magazine(64*4*8) + reduction(8*4)
+                const unsigned words=(1u<<p_.local_bits)/32u;
+                const unsigned smem_state=2u*words*4u;
+                const unsigned smem_cache=(p_.capacity_a*2u+3u)&~3u;
+                const unsigned smem_rest=64u*4u+64u*4u*8u+8u*4u; // counts+mag+reduction
+                const unsigned smem=smem_state+smem_cache+smem_rest;
+                void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                              &p_.local_bits,&side_,&zero,&p_.buckets,&error_,&w_.counter};
+                launch_smem(trim_magazine_,p_.buckets,args,smem);
+            } else if(p_.domain_trim) {
                 unsigned d_width=1u<<p_.domain_bits;
                 for(unsigned d_low=0;d_low<p_.buckets;d_low+=d_width) {
                     unsigned accum=(d_low==0)?1u:0u;
@@ -160,6 +173,10 @@ private:
         checked(cuLaunchKernel(fn,blocks,1,1,256,1,1,0,stream_,args,nullptr),"V2 launch");
         if(++pending_==32) sync();
     }
+    void launch_smem(CUfunction fn,unsigned blocks,void** args,unsigned smem) {
+        checked(cuLaunchKernel(fn,blocks,1,1,256,1,1,smem,stream_,args,nullptr),"V2 launch_smem");
+        if(++pending_==32) sync();
+    }
     void record(CUresult r) noexcept {
         if(r!=CUDA_SUCCESS) {cleanup_->last_native_error.store(static_cast<int>(r));cleanup_->failures.fetch_add(1);}
     }
@@ -169,7 +186,7 @@ private:
     }
     Workspace w_;MemoryPlan p_;std::shared_ptr<CleanupStatus> cleanup_;
     CUmodule module_=nullptr;CUstream stream_=nullptr;
-    CUfunction generate_{},trim_{},trim_domain_{},hash_{},recover_{};
+    CUfunction generate_{},trim_{},trim_domain_{},trim_magazine_{},hash_{},recover_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
