@@ -1,0 +1,205 @@
+{
+  "base_commit": "bbd6116",
+  "code_commit": "",
+  "binary_sha256": {
+    "v2_batching_control": "8799f9bdbf6189c31b60567674de123029e67aba782e8b411686ed5a71c8575b",
+    "v2_magazines": "c3316d547655a41d75e9958a1ba2bb88a5dfb5c2a12178da772a2551748f5039"
+  },
+  "order": [
+    "1-magazines",
+    "1-batching",
+    "2-batching",
+    "2-magazines",
+    "3-magazines",
+    "3-batching"
+  ],
+  "method": "28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes. Measure completion 4 to completion 27: 23 graphs, nonces 4..26. Query-midpoint timestamps, interpolated boundary power, trapezoidal gross board energy. See docs/CUDA-V2-MAGAZINES.md.",
+  "results": {
+    "1-magazines": {
+      "graphs": 23,
+      "seconds": 8.007560800000647,
+      "gps": 2.8722854030653306,
+      "watts": 251.70953597353292,
+      "joules": 2015.5794132480148,
+      "gpj": 0.011411110794655588,
+      "solver_gps": 2.8722854030653306,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.17867348260869564,
+      "mean_generation_seconds": 0.10365060869565217,
+      "mean_recovery_seconds": 0.08134418260869565,
+      "mean_cpu_recovery_seconds": 0.06186695652173913,
+      "device_payload_bytes": 8060665864
+    },
+    "1-batching": {
+      "graphs": 23,
+      "seconds": 8.39467539999896,
+      "gps": 2.7398319653911636,
+      "watts": 250.19360801775727,
+      "joules": 2100.292,
+      "gpj": 0.010951,
+      "solver_gps": 2.7398319653911636,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.18024650434782608,
+      "mean_generation_seconds": 0.10972107391304348,
+      "mean_recovery_seconds": 0.09213436521739131,
+      "mean_cpu_recovery_seconds": 0.062385643478260866,
+      "device_payload_bytes": 8060665864
+    },
+    "2-batching": {
+      "graphs": 23,
+      "seconds": 8.416748300001927,
+      "gps": 2.732646763358093,
+      "watts": 250.38251642132863,
+      "joules": 2107.4066194394222,
+      "gpj": 0.010913888087775905,
+      "solver_gps": 2.732646763358093,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.1804111304347826,
+      "mean_generation_seconds": 0.10994733913043478,
+      "mean_recovery_seconds": 0.09208893043478261,
+      "mean_cpu_recovery_seconds": 0.06233991304347826,
+      "device_payload_bytes": 8060665864
+    },
+    "2-magazines": {
+      "graphs": 23,
+      "seconds": 8.022050700001273,
+      "gps": 2.867097312161883,
+      "watts": 251.78383664683105,
+      "joules": 2019.8227030217172,
+      "gpj": 0.011387138071867045,
+      "solver_gps": 2.867097312161883,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.17900262173913042,
+      "mean_generation_seconds": 0.10386296956521739,
+      "mean_recovery_seconds": 0.0822136,
+      "mean_cpu_recovery_seconds": 0.06271939565217391,
+      "device_payload_bytes": 8060665864
+    },
+    "3-magazines": {
+      "graphs": 23,
+      "seconds": 8.17481399999815,
+      "gps": 2.813519671518545,
+      "watts": 251.83563886085955,
+      "joules": 2058.709506258233,
+      "gpj": 0.01117204730928901,
+      "solver_gps": 2.813519671518545,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.1789694043478261,
+      "mean_generation_seconds": 0.10358020869565217,
+      "mean_recovery_seconds": 0.08889268695652174,
+      "mean_cpu_recovery_seconds": 0.06941845217391304,
+      "device_payload_bytes": 8060665864
+    },
+    "3-batching": {
+      "graphs": 23,
+      "seconds": 8.408644400002231,
+      "gps": 2.735280374086684,
+      "watts": 252.2919022870639,
+      "joules": 2121.43289133203,
+      "gpj": 0.010841728764542013,
+      "solver_gps": 2.735280374086684,
+      "peak_mib": 7886,
+      "candidates": 0,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.1801358347826087,
+      "mean_generation_seconds": 0.11031020434782608,
+      "mean_recovery_seconds": 0.09226889565217392,
+      "mean_cpu_recovery_seconds": 0.0624683,
+      "device_payload_bytes": 8060665864
+    }
+  },
+  "aggregate": {
+    "v2_batching_control": {
+      "graphs": 69,
+      "seconds": 25.220068100003,
+      "joules": 6329.132,
+      "gps": 2.73590,
+      "watts": 250.956,
+      "gpj": 0.010902,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.18026449,
+      "mean_generation_seconds": 0.10999287,
+      "peak_mib": 7886
+    },
+    "v2_magazines": {
+      "graphs": 69,
+      "seconds": 24.204424999999,
+      "joules": 6094.112,
+      "gps": 2.84989,
+      "watts": 251.777,
+      "gpj": 0.011322,
+      "mean_syncs": 275,
+      "mean_trimming_seconds": 0.17888183,
+      "mean_generation_seconds": 0.10369793,
+      "peak_mib": 7886
+    }
+  },
+  "all_138_graphs_completed": true,
+  "matching_nonce_survivor_pass_candidate_summaries": true,
+  "historical_mainnet_fixture_gate": "OPEN",
+  "environment": {
+    "gpu": "RTX 3080 12 GB",
+    "sm": "8.6",
+    "os": "Windows",
+    "driver": "621.01",
+    "cuda": "13.5.37",
+    "build": "MSVC Release",
+    "power_limit_watts": 350,
+    "settings_changed": false
+  },
+  "validation": {
+    "v2_magazines_native_assertions": 396,
+    "v2_batching_control_native_assertions": 403,
+    "focused_ctests_passed": 11,
+    "cli_plan_conflict_checks": 5,
+    "full_nonce41_assertions": 9,
+    "exact_full_survivors": 132054,
+    "official_swap_proof_accepted": true,
+    "sanitizers": {
+      "memcheck": {
+        "exit_code": 0,
+        "assertions": 396,
+        "findings": 0
+      },
+      "synccheck": {
+        "exit_code": 0,
+        "assertions": 396,
+        "findings": 0
+      }
+    },
+    "notes": "396 assertions cover V2 magazines path; nonce-41 differential confirms 132,054 exact survivors and identical proof vs V2 batching control and V1. V2 batching control 403-assertion count references phase2d-cuda-v2-batching receipt."
+  },
+  "bounds": {
+    "graphs_per_process": 28,
+    "seed": 0,
+    "first_nonce": 0,
+    "bits": 29,
+    "trim_rounds": 64,
+    "survivor_capacity": 262144,
+    "solution_capacity": 16,
+    "memory_bytes": 8589934592,
+    "work_steps_per_graph": 300000000000,
+    "solver_timeout_ms": 60000,
+    "watchdog_seconds": 75,
+    "thermal_stop_celsius": 80,
+    "reserve_bytes": 536870912
+  },
+  "relative_change": {
+    "throughput_percent": 4.17,
+    "graphs_per_joule_percent": 3.85,
+    "board_power_percent": 0.33,
+    "generation_seconds_percent": -5.72,
+    "trimming_seconds_percent": -0.77,
+    "synchronization_reduction_percent": 0
+  }
+}

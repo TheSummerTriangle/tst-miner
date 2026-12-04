@@ -167,3 +167,13 @@ GGM3 `src/Cudacka/kernel.cu` at
 names FAIR MINING, while the root LICENSE is GPLv3. Per-file grant mapping
 remains unresolved; no GGM3 source was copied. Its Cuckarood rotation/masks
 are incompatible with Swap Cuckaroo29s and are not used.
+
+## Phase 2D V2.2 streaming register optimisation
+
+`src/cuda/v2_kernels.cuh::tst_v2_generate` and `tst_v2_recover` are rewritten
+to run the already-admitted chained-block seeding arithmetic twice rather than
+storing a 64-entry register/local-memory edge array. The mathematical output is
+identical to the two-pass `generate_block` pattern already adapted from the
+admitted Tromp `SeedA` baseline. No new upstream file, binary, PTX or algorithm
+is introduced. The existing GPL-2.0-or-later election, attribution notices and
+all capacity/overflow/correctness gates are unchanged.

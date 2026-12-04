@@ -24,9 +24,27 @@ __global__ void tst_v2_generate(unsigned long long k0,unsigned long long k1,
     Edge* dst,unsigned* counts,unsigned cap,unsigned bits,unsigned* error) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=count/64) return;
-    Edge edges[64];
-    generate_block({{k0,k1,k2,k3}},begin+64*i,mask,edges);
-    for(unsigned j=0;j<64;++j) v2_append(edges[j],dst,counts,cap,bits,0,error);
+    unsigned first=begin+64*i;
+    // Two-pass streaming: advance the SipHash chain twice rather than storing
+    // a 64-entry register/local-memory array.  Pass 1 collects the final XOR
+    // correction value; pass 2 computes each edge on the fly and appends it.
+    // Halves register pressure (~128 regs freed), raising occupancy from one
+    // block per SM (register-limited) to the warp-slot ceiling.
+    unsigned last_u,last_v;
+    {
+        Keys st={{k0,k1,k2,k3}};unsigned long long raw=0;
+        for(unsigned j=0;j<64;++j) raw=advance(st,static_cast<unsigned long long>(first)+j);
+        last_u=static_cast<unsigned>(raw);last_v=static_cast<unsigned>(raw>>32);
+    }
+    {
+        Keys st={{k0,k1,k2,k3}};
+        for(unsigned j=0;j<64;++j) {
+            unsigned long long raw=advance(st,static_cast<unsigned long long>(first)+j);
+            unsigned u=static_cast<unsigned>(raw),v=static_cast<unsigned>(raw>>32);
+            if(j<63){u^=last_u;v^=last_v;}
+            v2_append({u&mask,v&mask},dst,counts,cap,bits,0,error);
+        }
+    }
 }
 __global__ void tst_v2_trim(const Edge* src,Edge* dst,const unsigned* src_counts,
     unsigned* dst_counts,unsigned in_cap,unsigned out_cap,unsigned bits,unsigned side,
@@ -79,10 +97,21 @@ __global__ void tst_v2_recover(unsigned long long k0,unsigned long long k1,
     unsigned* counter,unsigned* error) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if(i>=count/64) return;
-    Edge edges[64];unsigned base=begin+64*i;
-    generate_block({{k0,k1,k2,k3}},base,mask,edges);
-    for(unsigned j=0;j<64;++j) {
-        auto e=edges[j];auto key=v2_key(e);unsigned h=v2_hash(key,slots-1),probe=0;
+    unsigned base=begin+64*i;
+    // Two-pass streaming: same register-pressure reduction as tst_v2_generate.
+    unsigned last_u,last_v;
+    {
+        Keys st={{k0,k1,k2,k3}};unsigned long long raw=0;
+        for(unsigned j=0;j<64;++j) raw=advance(st,static_cast<unsigned long long>(base)+j);
+        last_u=static_cast<unsigned>(raw);last_v=static_cast<unsigned>(raw>>32);
+    }
+    {
+        Keys st={{k0,k1,k2,k3}};
+        for(unsigned j=0;j<64;++j) {
+        unsigned long long raw=advance(st,static_cast<unsigned long long>(base)+j);
+        unsigned u=static_cast<unsigned>(raw),v=static_cast<unsigned>(raw>>32);
+        if(j<63){u^=last_u;v^=last_v;}
+        auto e=Edge{u&mask,v&mask};auto key=v2_key(e);unsigned h=v2_hash(key,slots-1),probe=0;
         for(;probe<slots;++probe,h=(h+1)&(slots-1)) {
             auto old=table[h];
             if(old==~0ULL) break;
@@ -94,6 +123,7 @@ __global__ void tst_v2_recover(unsigned long long k0,unsigned long long k1,
             }
         }
         if(probe==slots) atomicExch(error,1u);
+        }
     }
 }
 }
