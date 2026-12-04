@@ -175,3 +175,8 @@ Earlier host-only limitations describe those individual tests, not a native pass
 
 SM 8.6 uses bounded same-stream trimming batches; the legacy path remains
 selectable. See [trimming measurements and validation](CUDA-TRIMMING.md).
+
+## Phase 2B.2
+
+SM 8.6 now compacts active edge IDs within existing allocations; dense batched
+trimming remains selectable. See [compaction results](CUDA-COMPACTION.md).

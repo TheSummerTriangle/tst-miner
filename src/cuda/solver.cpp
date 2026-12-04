@@ -6,6 +6,8 @@
 #include "tst/cuda_execution.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <iostream>
 #include <limits>
 #include <utility>
 
@@ -200,6 +202,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                 }
                 {
                     Timer timer{result.statistics.trimming_seconds};
+                    std::uint32_t live = plan.edges;
                     for (unsigned round = 0; round < options.trim_rounds; ++round) {
                         std::uint64_t removed = 0;
                         for (unsigned side = 0; side < 2; ++side) {
@@ -210,9 +213,16 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                             control.check();
                             const auto changed = executor->counter();
                             if (changed > plan.edges) throw Error(ErrorCode::driver, "Invalid trim counter");
+                            if (changed > live) throw Error(ErrorCode::driver, "Trim count exceeds live population");
+                            live -= changed;
                             removed += changed; ++result.statistics.trim_passes;
                         }
+                        if (std::getenv("TST_CUDA_POPULATION")) std::cerr << "ACTIVE round=" << round+1 << " edges=" << live << '\n';
                         if (!removed) break;
+                        { Timer compact_timer{result.statistics.compaction_seconds};
+                          control.perform(executor->compaction_work(live), [&] {
+                              executor->trim_round_done(live, options.chunk_edges, stop); }); }
+                        control.check();
                     }
                 }
                 {

@@ -60,15 +60,14 @@
 
 ## Current checkpoint
 
-Phase 2B.1 worktree TST-Miner-cuda-trimming, branch phase2b/cuda-trimming,
-based on accepted 8ebdeb9. One bounded optimization pass complete: SM 8.6
-same-stream trim batches of 32, selectable legacy path; no kernel/layout changes.
-See docs/CUDA-TRIMMING.md for profile, sanitizer receipts and three alternating
-full-size pairs: median trimming 3.8205 → 2.6901 s (1.420×), graph 4.3289 →
-3.2054 s; maximum sampled VRAM 6865 MiB on both paths. Stretch 2× not achieved.
-CPU/reference/native checks and focused sanitizers pass, including cancellation
-with queued work. Original Phase 2A receipt retained in docs/CUDA-VALIDATION.md.
-
-Authoritative positive mainnet fixture, consensus/stability/release gates remain
-open. No merge, live mining, daemon restart, GPU tuning or Vega infrastructure
-changes. Stop after commit/push; no additional optimization authorized.
+Phase 2B.2 complete on phase2b/cuda-compaction, worktree
+TST-Miner-cuda-compaction, based on accepted 0a0a372. SM 8.6 active-ID compaction
+reuses existing buffers; selectable dense batched control retained. Default
+switch below 1/16 population; 1/8 evaluated but not selected. See
+docs/CUDA-COMPACTION.md for complete measurement boundaries and receipts.
+Median of three alternating pairs: trim 2.5746 → 1.0612 s, full graph 3.1127 →
+1.5973 s, throughput 0.3213 → 0.6261 G/s. Sampled VRAM 6856 MiB both paths;
+no extra allocation. Native/CPU differential, cancellation and four sanitizers
+pass. Prior receipts retained; mainnet fixture/consensus/stability/release gates
+remain open. No live mining, settings changes, daemon restart, Vega modification
+or merge. Commit/push this pass then stop; no further optimization authorized.

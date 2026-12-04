@@ -97,6 +97,7 @@ int main(int argc, char** argv) {
                   << ",\"work_steps\":" << s.work_steps << ",\"elapsed_seconds\":" << s.elapsed_seconds
                   << ",\"generation_seconds\":" << s.generation_seconds << ",\"trimming_seconds\":" << s.trimming_seconds
                   << ",\"recovery_seconds\":" << s.recovery_seconds
+                  << ",\"compaction_seconds\":" << s.compaction_seconds
                   << ",\"cpu_recovery_seconds\":" << s.cpu_recovery_seconds << ",\"graphs_per_second\":"
                   << (s.elapsed_seconds > 0 ? static_cast<double>(s.graphs_completed)/s.elapsed_seconds : 0)
                   << ",\"device_payload_bytes\":" << s.device_payload_bytes << ",\"host_payload_bytes\":" << s.host_payload_bytes

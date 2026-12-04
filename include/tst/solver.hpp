@@ -43,6 +43,7 @@ struct Statistics {
     double elapsed_seconds = 0;
     // CUDA stage wall times include synchronization; payload excludes driver/JIT overhead.
     double generation_seconds = 0, trimming_seconds = 0, recovery_seconds = 0;
+    double compaction_seconds = 0; // initial active-list construction, included in trimming
     double cpu_recovery_seconds = 0; // CPU allocation, adjacency construction and cycle search only
     std::uint64_t device_payload_bytes = 0, host_payload_bytes = 0;
     std::uint64_t survivors = 0, trim_passes = 0;

@@ -221,22 +221,29 @@ void cancellation_and_faults() {
 // Exercise cancellation after completed generation or queued trimming work.
 class CancelNativeWork final : public Executor {
 public:
-    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, bool trim = false)
-        : inner_(std::move(inner)), stop_(stop), trim_(trim) {}
+    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, unsigned stage, bool& packed)
+        : inner_(std::move(inner)), stop_(stop), stage_(stage), packed_(packed) {}
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
-        inner_->generate(k,b,n); if (!trim_) stop_.request_stop();
+        inner_->generate(k,b,n); if (stage_ == 0) stop_.request_stop();
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
-    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (trim_) stop_.request_stop(); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (stage_ == 1 || (stage_ == 3 && packed_)) stop_.request_stop(); }
     void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); }
     void reset_counter() override { inner_->reset_counter(); }
     std::uint32_t counter() override { return inner_->counter(); }
     void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); }
+    std::uint64_t compaction_work(std::uint32_t live) const override { return inner_->compaction_work(live); }
+    void trim_round_done(std::uint32_t live, std::uint32_t chunk, std::stop_token stop) override {
+        bool packs = inner_->compaction_work(live) != 0;
+        inner_->trim_round_done(live,chunk,stop);
+        if (packs) { packed_=true; if(stage_==2) stop_.request_stop(); }
+    }
     void read(std::span<algorithm::Survivor> output) override { inner_->read(output); }
 private:
     std::unique_ptr<Executor> inner_;
     std::stop_source& stop_;
-    bool trim_;
+    unsigned stage_;
+    bool& packed_;
 };
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
@@ -273,14 +280,18 @@ void native_reduced(int ordinal) {
         rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
     }
     check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
-    for (bool trim : {false, true}) {
+    for (unsigned stage : {0u, 1u, 2u, 3u}) {
+        bool packed=false;
         std::stop_source stale;
         CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
-            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,trim);
+            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,stage,packed);
         });
         auto cancelled = cancellable.solve(solver::synthetic_job(0,18),{},stale.get_token());
+        if(stage>=2 && !packed) {
+            check(cancelled.status==solver::Status::complete, "control path failed without compaction"); continue;
+        }
         check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
-              cancelled.statistics.edges_generated==(trim ? 1024 : std::min(1024u, options.chunk_edges)) && cancelled.statistics.graphs_completed==0,
+              cancelled.statistics.edges_generated==(stage ? 1024 : std::min(1024u, options.chunk_edges)) && cancelled.statistics.graphs_completed==0,
               "native stale cancellation did not discard generated work");
     }
     deadline.request_stop();

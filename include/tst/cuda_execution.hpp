@@ -33,6 +33,8 @@ public:
     virtual void reset_counter() = 0;
     virtual std::uint32_t counter() = 0;
     virtual void compact(std::uint32_t begin, std::uint32_t count) = 0;
+    virtual std::uint64_t compaction_work(std::uint32_t) const { return 0; }
+    virtual void trim_round_done(std::uint32_t, std::uint32_t, std::stop_token) {}
     virtual void read(std::span<algorithm::Survivor>) = 0;
 };
 using ExecutorFactory = std::function<std::unique_ptr<Executor>(

@@ -6,7 +6,49 @@
 #include <cuda_runtime.h> // device builtins only; PTX build does not link cudart
 #include "tst/detail/cuda_algorithm.hpp"
 using namespace tst::cuda::algorithm;
+// One reservation per nonempty warp; no shared memory or block barriers.
+__device__ unsigned reserve_live(bool live, unsigned* counter) {
+    const unsigned mask = __ballot_sync(0xffffffffu, live);
+    unsigned base = 0;
+    const unsigned lane = threadIdx.x & 31;
+    if (mask && lane == unsigned(__ffs(mask)-1)) base = atomicAdd(counter, __popc(mask));
+    if (mask) base = __shfl_sync(0xffffffffu, base, __ffs(mask)-1);
+    return base + __popc(mask & ((1u << lane)-1));
+}
 extern "C" {
+__global__ void tst_active_pack(const std::uint8_t* alive, unsigned* ids, unsigned* counter,
+    unsigned capacity, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    bool live=i<count && alive[begin+i];
+    unsigned slot=reserve_live(live,counter);
+    if(live && slot<capacity) ids[slot]=begin+i;
+}
+__global__ void tst_active_clear(const Edge* edges, const unsigned* ids, unsigned* degrees,
+    unsigned side, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i<count) atomicExch(degrees+endpoint(edges[ids[begin+i]],side),0u);
+}
+__global__ void tst_active_count(const Edge* edges, const unsigned* ids, unsigned* degrees,
+    unsigned side, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i<count) atomicAdd(degrees+endpoint(edges[ids[begin+i]],side),1u);
+}
+__global__ void tst_active_filter(const Edge* edges, const unsigned* ids, const unsigned* degrees,
+    unsigned* output, unsigned* counter, unsigned side, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    unsigned id=i<count ? ids[begin+i] : 0;
+    bool live=i<count && retain(degrees[endpoint(edges[id],side)]);
+    unsigned slot=reserve_live(live,counter);
+    if(live) output[slot]=id; // output capacity >= input population
+}
+__global__ void tst_active_recover(const Edge* edges, const unsigned* ids, Survivor* output,
+    unsigned* counter, unsigned capacity, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    bool live=i<count;
+    unsigned slot=reserve_live(live,counter);
+    if(live && slot<capacity) { unsigned id=ids[begin+i]; output[slot]={edges[id].u,edges[id].v,id}; }
+}
+
 __global__ void tst_generate(std::uint64_t k0, std::uint64_t k1, std::uint64_t k2, std::uint64_t k3,
     unsigned mask, unsigned begin, unsigned count, Edge* edges, std::uint8_t* alive) {
     const unsigned local = (blockIdx.x * blockDim.x + threadIdx.x) * 64;
