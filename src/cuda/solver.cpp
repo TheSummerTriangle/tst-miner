@@ -38,6 +38,8 @@ private:
     solver::Result& result_;
 };
 void validate(solver::Graph graph, const solver::Limits& limits, const SolverOptions& options) {
+    if (options.v2 && (options.bucketed_trimming || options.endpoint_locality || options.fused_rebucket))
+        throw std::invalid_argument("V2 cannot be combined with V1 experiments");
     if (graph.edge_bits < 6 || graph.edge_bits > 29)
         throw std::invalid_argument("CUDA development graph bits must be 6..29");
     if (!limits.work_steps || !limits.max_solutions || limits.max_solutions > 64)
@@ -130,6 +132,7 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
     MemoryPlan plan;
     plan.edges = std::uint32_t{1} << graph.edge_bits;
     plan.survivor_capacity = std::min(plan.edges, options.survivor_capacity);
+    plan.edge_bytes=8ULL*plan.edges; plan.alive_bytes=plan.edges;
     // Device: endpoints 8N + live bytes N + one partition's degree array 4N.
     plan.fused_rebucket=options.fused_rebucket;
     plan.endpoint_locality=options.endpoint_locality || options.fused_rebucket;
@@ -143,6 +146,20 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
     plan.device_bytes = 9ULL*plan.edges + plan.degree_bytes + 12ULL*plan.survivor_capacity + 4;
     // Host: records 12C + labels 8C + heads 8C + links 16C + visited 2C.
     plan.host_bytes = 46ULL*plan.survivor_capacity + limits.max_solutions*sizeof(solver::Candidate);
+    if (options.v2) {
+        plan.v2=true;
+        plan.local_bits=std::min(graph.edge_bits,14u);
+        const auto nodes=1u<<plan.local_bits;
+        plan.buckets=plan.edges>>plan.local_bits;
+        plan.capacity_a=nodes+nodes/8; // 12.5% initial bucket headroom
+        plan.capacity_b=3*nodes/4; // first U pass retains ~63.2%, checked at runtime
+        plan.edge_bytes=8ULL*plan.buckets*plan.capacity_a;
+        plan.alive_bytes=8ULL*plan.buckets*plan.capacity_b;
+        plan.hash_slots=1;
+        while (plan.hash_slots<2*plan.survivor_capacity) plan.hash_slots*=2;
+        plan.degree_bytes=8ULL*plan.hash_slots+8ULL*plan.buckets+4;
+        plan.device_bytes=plan.edge_bytes+plan.alive_bytes+plan.degree_bytes+12ULL*plan.survivor_capacity+4;
+    }
     return plan;
 }
 namespace {
@@ -166,7 +183,7 @@ struct Resources {
           session=std::make_unique<Session>(std::move(driver),options.ordinal,
               AllocationPolicy{p.device_bytes,options.reserve_bytes},stop,cleanup); }
         { Timer timer{stats.allocation_seconds};
-          edges=session->allocate(8ULL*p.edges,stop); alive=session->allocate(p.edges,stop);
+          edges=session->allocate(p.edge_bytes,stop); alive=session->allocate(p.alive_bytes,stop);
           degrees=session->allocate(p.degree_bytes,stop);
           survivors=session->allocate(12ULL*p.survivor_capacity,stop); counter=session->allocate(4,stop); }
         { Timer timer{stats.initialization_seconds};
@@ -236,7 +253,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
+        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }

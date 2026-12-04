@@ -373,6 +373,7 @@ private:
 }
 bool kernels_built() noexcept { return true; }
 std::unique_ptr<Executor> native_executor(const Workspace& workspace, const MemoryPlan& plan, std::shared_ptr<CleanupStatus> cleanup) {
+    if (plan.v2) return v2_executor(workspace,plan,std::move(cleanup));
     return std::make_unique<NativeExecutor>(workspace, plan, std::move(cleanup));
 }
 } // namespace tst::cuda

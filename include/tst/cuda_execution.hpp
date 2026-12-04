@@ -16,8 +16,12 @@ struct SolverOptions {
     std::uint32_t survivor_capacity = 262144;
     std::uint32_t chunk_edges = 1u << 20; // bounded launch/stop-check interval
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
+    bool v2 = false; // checked bucket-resident endpoint pipeline; V1 remains default
 };
 struct MemoryPlan {
+    bool v2 = false;
+    unsigned local_bits = 0, capacity_a = 0, capacity_b = 0, hash_slots = 0;
+    std::uint64_t edge_bytes = 0, alive_bytes = 0;
     bool fused_rebucket = false; // fuse next histogram into direct endpoint filter
     bool endpoint_locality = false;
     std::uint32_t edges = 0, survivor_capacity = 0;
@@ -54,5 +58,6 @@ public:
 using ExecutorFactory = std::function<std::unique_ptr<Executor>(
     const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>;
 std::unique_ptr<Executor> native_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
+std::unique_ptr<Executor> v2_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
 bool kernels_built() noexcept;
 } // namespace tst::cuda

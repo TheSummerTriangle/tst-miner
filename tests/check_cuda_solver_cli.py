@@ -20,7 +20,12 @@ big = json.loads(run(['--plan', '--edge-bits', '29'], 0).stdout)
 assert small['total_payload_bound_bytes'] < 8*1024*1024
 assert 6*1024**3 < big['total_payload_bound_bytes'] < 8*1024**3
 checks += 2
-assert 'not-built:' in run(['--run'], 1).stderr
+v2 = json.loads(run(['--plan', '--v2', '--edge-bits', '29'], 0).stdout)
+assert v2['total_payload_bound_bytes'] < 8*1024**3
+checks += 1
+for flag in ['--bucketed', '--endpoint-locality', '--fused-rebucket', '--v2']:
+    run(['--plan', '--v2', flag], 2)
+assert 'not-built:'  in run(['--run'], 1).stderr
 r = json.loads(run(['--run', '--memory-bytes', '1'], 3).stdout)
 assert r['status'] == 'memory_limit' and r['graphs_started'] == 0 and not r['candidates']
 checks += 1

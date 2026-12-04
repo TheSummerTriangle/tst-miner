@@ -290,3 +290,24 @@ Phase 2B.6 stores local endpoint bits beside original IDs in exact buckets, usin
 the same admitted Tromp high/low node partition and shared degree-table foundation.
 The compact SoA layout, capacity checks and split diagnostics are project code;
 no additional dependency/source import. GPL alternative and notices remain intact.
+
+## Phase 2D architecture investigation
+
+The earlier competitive/mean-solver research is retained, not requalified.
+Re-inspected pinned Tromp `src/cuckaroo/mean.cu` (header Vadura/Tromp 2018–2020)
+and the full root `LICENSE.txt` GPL-2.0-or-later alternative before adapting
+its bucket-oriented trimming and compact shared degree state. Per-file scope
+and GPL choice are in [dependency admission](../third_party/README.md#phase-2d-v2-feasibility-admission).
+Original checked generation/rebucketing and hash-based deferred reconstruction
+replace upstream's clamping, null endpoint sentinel and lossy compression.
+
+GGM3 `src/Cudacka/kernel.cu` at the existing pinned revision was inspected
+from source: shared 64-bit magazines batch endpoint writes, specialized shrinking
+rounds use compact degree state, and source shards avoid large global degree
+arrays. The file's FAIR MINING header versus root GPLv3 remains an unresolved
+per-file admission issue. No GGM3 code is admitted or imported. Its rotation 25,
+directed Cuckarood semantics and 42-edge recovery cannot replace Swap's rotation
+21, undirected Cuckaroo29s and 32-edge proofs. No opaque binary was run.
+
+[Architecture and measured feasibility receipt](CUDA-V2.md) records the selected
+Tromp-derived endpoint pipeline, memory/bandwidth bounds and actual outcome.

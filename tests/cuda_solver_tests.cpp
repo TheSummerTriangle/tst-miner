@@ -201,6 +201,16 @@ void bounds() {
     check(fused_plan.endpoint_locality && fused_plan.fused_rebucket &&
           fused_plan.device_bytes==endpoint_plan.device_bytes+4ULL*endpoint_plan.buckets &&
           fused_plan.total_bytes()<8589934592ULL,"fused histogram memory bound");
+    SolverOptions v2; v2.v2=true;
+    const auto vp=memory_plan({29},{},v2);
+    check(vp.v2 && vp.buckets==32768 && vp.capacity_a==18432 && vp.capacity_b==12288 &&
+          vp.edge_bytes==4831838208ULL && vp.alive_bytes==3221225472ULL &&
+          vp.total_bytes()<8589934592ULL,"V2 ping-pong memory bound");
+    v2.fused_rebucket=true;invalid([&] {memory_plan({29},{},v2);});
+    h.options.v2=true;
+    limit={};limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
+    check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"V2 escaped memory preflight");
+    h.options.v2=false;
     h.options.endpoint_locality=true;
     limit={}; limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"endpoint plane escaped memory budget");
@@ -304,7 +314,7 @@ public:
     void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); if(armed() && stage_==4) stop_.request_stop(); }
     void reset_counter() override { inner_->reset_counter(); }
     std::uint32_t counter() override { return inner_->counter(); }
-    void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); }
+    void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); if(armed() && stage_==5) stop_.request_stop(); }
     std::uint64_t compaction_work(std::uint32_t live) const override { return inner_->compaction_work(live); }
     void trim_round_done(std::uint32_t live, std::uint32_t chunk, std::stop_token stop) override {
         bool packs = inner_->compaction_work(live) != 0;
@@ -328,7 +338,7 @@ private:
 class DifferentialNative final : public Executor {
 public:
     DifferentialNative(std::unique_ptr<Executor> inner, const MemoryPlan& plan, bool overflow=false, bool counts_only=false)
-        : inner_(std::move(inner)), edges_(plan.edges), alive_(plan.edges,1), overflow_(overflow), counts_only_(counts_only) {
+        : inner_(std::move(inner)), edges_(plan.edges), alive_(plan.edges,1), overflow_(overflow), counts_only_(counts_only), v2_(plan.v2) {
         if (plan.edges > (counts_only ? 1u<<21 : 16384u) || (!counts_only && plan.survivor_capacity < plan.edges))
             throw std::runtime_error("differential test requires bounded complete survivor storage");
     }
@@ -338,13 +348,14 @@ public:
     ExecutionTimings timings() const override { return inner_->timings(); }
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
         inner_->generate(k,b,n);
+        if(v2_ && overflow_ && b+n==edges_.size()) inner_->generate(k,b,n);
         for (auto i=b;i<b+n;i+=64)
             algorithm::generate_block({{k[0],k[1],k[2],k[3]}},i,static_cast<unsigned>(edges_.size()-1),edges_.data()+i);
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
     void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override {
         inner_->count_degrees(s,b,n);
-        if (overflow_ && !s && b+n==edges_.size()) {
+        if (overflow_ && !v2_ && !s && b+n==edges_.size()) {
             // Duplicate a scatter tail without rebuilding histogram capacity.
             // Every duplicate reservation must be bounded and reported.
             inner_->count_degrees(s,b ? b : 64,b ? n : n-64);
@@ -395,7 +406,7 @@ private:
     std::vector<algorithm::Edge> edges_;
     std::vector<std::uint8_t> alive_;
     unsigned side_=0;
-    bool filtering_=false, overflow_=false, counts_only_=false;
+    bool filtering_=false, overflow_=false, counts_only_=false, v2_=false;
 };
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
@@ -406,7 +417,7 @@ void native_reduced(int ordinal) {
         condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
-    SolverOptions options; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
@@ -428,6 +439,38 @@ void native_reduced(int ordinal) {
         }
     }
     gpu.release_resources();
+    if(options.v2) {
+        CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
+        });
+        rejects(ErrorCode::driver,[&] {overflow.solve(solver::synthetic_job(0,18),{},stop.get_token());});
+        overflow.release_resources();
+        // Force independent destination and hash failures inside valid larger
+        // allocations. Each path must report failure rather than clamp/drop.
+        for(bool hash_failure : {false,true}) {
+            CudaSolver injected(options,native_driver(),[=](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+                auto fault=p;
+                if(hash_failure) fault.hash_slots=1; else fault.capacity_b=1;
+                return native_executor(w,fault,cleanup);
+            });
+            rejects(ErrorCode::driver,[&] {injected.solve(solver::synthetic_job(0,18),{},stop.get_token());});
+            injected.release_resources();
+        }
+        auto small=options;small.survivor_capacity=1;
+        CudaSolver tail(small);
+        const auto r=tail.solve(solver::synthetic_job(0,18));
+        check(r.status==solver::Status::memory_limit && r.statistics.survivors>1 &&
+              r.candidates.empty() && !r.statistics.graphs_completed,"V2 tail overflow silently lost edges");
+        tail.release_resources();
+        // Multiple input/output buckets, uneven loop tails and both orientations.
+        auto medium=options;medium.trim_rounds=2;medium.survivor_capacity=262144;
+        CudaSolver cross(medium,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,false,true);
+        });
+        const auto m=cross.solve(solver::synthetic_job(1,0,{18}),{32ULL*1024*1024,8000000,16},stop.get_token());
+        check(m.status==solver::Status::complete && m.statistics.trim_passes==4,"V2 multi-bucket orientations failed");
+        cross.release_resources();
+    }
     if (options.bucketed_trimming || options.endpoint_locality || options.fused_rebucket) {
         CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
@@ -455,7 +498,7 @@ void native_reduced(int ordinal) {
         rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
     }
     check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
-    for (unsigned stage : {0u, 1u, 2u, 3u, 4u}) {
+    for (unsigned stage : (options.v2 ? std::vector<unsigned>{0,1,4,5} : std::vector<unsigned>{0,1,2,3,4})) {
         bool packed=false;
         std::stop_source stale;
         CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
@@ -477,7 +520,7 @@ void native_reduced(int ordinal) {
         std::stop_source stale;
         bool packed=false,armed=false;
         CudaSolver cached(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
-            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,1,packed,&armed);
+            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,options.v2 ? 4 : 1,packed,&armed);
         });
         auto job=solver::synthetic_job(0,18);
         check(cached.solve(job).status==solver::Status::complete,"native cache warmup failed");
@@ -513,7 +556,7 @@ void native_full(int ordinal) {
     solver::Limits limits{8589934592ULL,300000000000ULL,16};
     for (bool enabled : {false,true}) {
         auto& capture=enabled ? bucket : control;
-        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.bucketed_trimming=enabled && !options.endpoint_locality && !options.fused_rebucket;
+        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.v2=enabled && std::getenv("TST_CUDA_TEST_V2"); options.bucketed_trimming=enabled && !options.v2 && !options.endpoint_locality && !options.fused_rebucket;
         CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
         });

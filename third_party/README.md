@@ -147,3 +147,23 @@ Vadura/Tromp notices). Separate uint32 original IDs and uint16 local endpoint
 records, exact prefix capacities and diagnostic decomposition are original project
 code. No new upstream files, source grant or binary is imported. Two-bit degree
 classification is not used. See [CUDA-ENDPOINT-LOCALITY.md](../docs/CUDA-ENDPOINT-LOCALITY.md).
+
+## Phase 2D V2 feasibility admission
+
+`src/cuda/v2_kernels.cuh` adapts `SeedA`, `Round`, `Increase2bCounter`,
+`Read2bCounter` and endpoint recovery concepts from Tromp `src/cuckaroo/mean.cu`
+at the already admitted `558528250f981e900e9d1b1d3fd87a741a54e6e5`.
+Header copyright: Jiri Vadura/photon and John Tromp, 2018–2020. The pinned root
+license explicitly covers the software with a GPL-2.0-or-later alternative;
+that option is selected under the project's GPL-3.0-or-later distribution.
+Original notices and full alternative license text remain. This is an algorithm
+adaptation, with original checked capacities, full endpoint keys, no sentinel
+edges, exact duplicate multiplicities and independent CPU verification.
+`src/cuda/v2_executor.cpp` and layout/API/CLI/test glue are project code.
+No additional upstream file, binary, PTX or fee/network controller is imported.
+
+GGM3 `src/Cudacka/kernel.cu` at
+`d850e0c83ba36070ed3414f9dd3b13aca47c5d68` was inspected: its file header
+names FAIR MINING, while the root LICENSE is GPLv3. Per-file grant mapping
+remains unresolved; no GGM3 source was copied. Its Cuckarood rotation/masks
+are incompatible with Swap Cuckaroo29s and are not used.

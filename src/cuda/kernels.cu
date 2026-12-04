@@ -253,3 +253,5 @@ __global__ void tst_compact(const Edge* edges, const std::uint8_t* alive, Surviv
     }
 }
 }
+
+#include "v2_kernels.cuh"
