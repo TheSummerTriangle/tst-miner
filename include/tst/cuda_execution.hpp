@@ -7,6 +7,7 @@
 
 namespace tst::cuda {
 struct SolverOptions {
+    bool endpoint_locality = false; // direct 16-bit endpoint plane in exact ID buckets
     bool bucketed_trimming = false; // bounded SM 8.6 prototype; persistent dense control remains default
     bool reuse_resources = true; // set false for per-graph allocation/control
     int ordinal = 0;
@@ -16,6 +17,7 @@ struct SolverOptions {
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
 };
 struct MemoryPlan {
+    bool endpoint_locality = false;
     std::uint32_t edges = 0, survivor_capacity = 0;
     std::uint32_t buckets = 0; // zero selects dense control; 4096 node IDs per bucket
     std::uint64_t degree_bytes = 0, device_bytes = 0, host_bytes = 0;

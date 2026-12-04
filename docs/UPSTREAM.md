@@ -285,3 +285,8 @@ degree table and alternating leaf filter, retaining its GPL-2.0-or-later option
 and notices. Histogram/prefix/ID layout and fail-closed bounds checks are original
 project code; no padded/clamped upstream writes or additional dependency imported.
 The per-file decision is in [third_party/README.md](../third_party/README.md).
+
+Phase 2B.6 stores local endpoint bits beside original IDs in exact buckets, using
+the same admitted Tromp high/low node partition and shared degree-table foundation.
+The compact SoA layout, capacity checks and split diagnostics are project code;
+no additional dependency/source import. GPL alternative and notices remain intact.

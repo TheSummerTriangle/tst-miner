@@ -55,9 +55,13 @@ public:
             checked(cuModuleGetFunction(&offsets_fn_, module_, "tst_bucket_offsets"), "bucket offsets");
             checked(cuModuleGetFunction(&scatter_, module_, "tst_bucket_scatter"), "bucket scatter");
             checked(cuModuleGetFunction(&bucket_filter_, module_, "tst_bucket_filter"), "bucket filter");
+            checked(cuModuleGetFunction(&endpoint_filter_,module_,"tst_bucket_endpoint"),"bucket endpoint filter");
+            split_profile_=plan_.endpoint_locality && std::getenv("TST_CUDA_ENDPOINT_SPLIT_PROFILE");
+            nodes_=plan_.endpoint_locality ? w_.degrees+4ULL*plan_.edges : 0;
+            scatter_nodes_=split_profile_ ? 0 : nodes_;
             if (plan_.buckets && (major!=8 || minor!=6))
                 throw Error(ErrorCode::invalid_device,"Bucket prototype requires SM 8.6");
-            counts_=w_.degrees+4ULL*plan_.edges;
+            counts_=w_.degrees+(plan_.endpoint_locality ? 6ULL : 4ULL)*plan_.edges;
             offsets_=counts_+4ULL*plan_.buckets;
             groups_=offsets_+4ULL*(plan_.buckets+1);
             status_=groups_+4ULL*((plan_.buckets+255)/256);
@@ -69,9 +73,9 @@ public:
             // Opt-in legacy path for differential measurements; other devices unchanged.
             batch_limit_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_LEGACY_TRIM") ? 32 : 1;
             profile_ = std::getenv("TST_CUDA_PROFILE") != nullptr;
-            locality_profile_ = std::getenv("TST_CUDA_LOCALITY_PROFILE") && !profile_;
+            locality_profile_ = std::getenv("TST_CUDA_LOCALITY_PROFILE") && !profile_ && !split_profile_;
             if (profile_) batch_limit_ = 1; // sample baseline without queued work
-            if (profile_ || locality_profile_) {
+            if (profile_ || locality_profile_ || split_profile_) {
                 checked(cuEventCreate(&start_, CU_EVENT_DEFAULT), "profile start");
                 checked(cuEventCreate(&end_, CU_EVENT_DEFAULT), "profile end");
             }
@@ -130,7 +134,7 @@ public:
                 launch(offsets_fn_,plan_.buckets,c,true);
                 checked(cuMemsetD32Async(counts_,0,plan_.buckets,stream_),"clear bucket cursors");
             }
-            void* args[]={&w_.edges,&w_.alive,&w_.degrees,&counts_,&offsets_,&status_,&plan_.edges,&side,&begin,&count};
+            void* args[]={&w_.edges,&w_.alive,&w_.degrees,&scatter_nodes_,&counts_,&offsets_,&status_,&plan_.edges,&side,&begin,&count};
             launch(scatter_,count,args,true);
             if (begin+count==plan_.edges) bucket_scattered_=true;
             locality_end(1,begin,count); return;
@@ -151,13 +155,17 @@ public:
             launch(active_filter_, count, args, true); locality_end(2,begin,original_count); return;
         }
         if (bucketed()) {
+            if (split_profile_) { if (!begin) split_partition(side); return; }
             // Solver chunks may be smaller than a node bucket. Assign each bucket
             // exactly once to the chunk containing its first node ID.
             unsigned first=(begin+4095)/4096;
             unsigned end=std::min(plan_.buckets,(begin+count+4095)/4096);
             if (first<end) {
-                void* args[]={&w_.edges,&w_.alive,&w_.degrees,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first};
-                checked(cuLaunchKernel(bucket_filter_,end-first,1,1,256,1,1,0,stream_,args,nullptr),"bucket filter launch");
+                if (nodes_) endpoint_launch(side,first,end-first,0);
+                else {
+                    void* args[]={&w_.edges,&w_.alive,&w_.degrees,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first};
+                    checked(cuLaunchKernel(bucket_filter_,end-first,1,1,256,1,1,0,stream_,args,nullptr),"bucket filter launch");
+                }
                 trim_submitted();
             }
             locality_end(2,begin,count); return;
@@ -226,6 +234,27 @@ public:
           checked(cuMemcpyDtoH(records.data(), w_.survivors, records.size_bytes()), "cuMemcpyDtoH survivors"); }
     }
 private:
+    void endpoint_launch(unsigned side,unsigned first,unsigned blocks,unsigned stage) {
+        void* args[]={&w_.edges,&w_.alive,&w_.degrees,&nodes_,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first,&stage};
+        checked(cuLaunchKernel(endpoint_filter_,blocks,1,1,256,1,1,0,stream_,args,nullptr),"endpoint bucket launch");
+    }
+    void split_partition(unsigned side) {
+        // Diagnostic only: complete each stage before timing the next. Added
+        // classification stores/loads make this a decomposition, not additive
+        // timings of the original fused kernel. Normal cancellation granularity
+        // and steady benchmarks use the ordinary chunked stage-0 path.
+        for (unsigned stage=1;stage<=3;++stage) {
+            checked(cuEventRecord(start_,stream_),"split start");
+            for (unsigned first=0;first<plan_.buckets;first+=256) {
+                endpoint_launch(side,first,std::min(256u,plan_.buckets-first),stage);
+                trim_submitted();
+            }
+            checked(cuEventRecord(end_,stream_),"split end");
+            checked(cuEventSynchronize(end_),"split wait"); pending_=0;
+            float ms=0; checked(cuEventElapsedTime(&ms,start_,end_),"split elapsed");
+            std::cerr << "CUDA_ENDPOINT stage=" << stage << " ms=" << ms << '\n';
+        }
+    }
     bool bucketed() const { return plan_.buckets && !active_; }
     void check_buckets() {
         sync();
@@ -305,8 +334,10 @@ private:
     unsigned threshold_shift_=4, active_count_=0, side_=0;
     Address ids_=0, output_=0;
     bool bucket_scattered_=false;
+    bool split_profile_=false;
+    Address nodes_=0, scatter_nodes_=0;
     Address counts_=0, offsets_=0, groups_=0, status_=0;
-    CUfunction histogram_{}, scan_{}, scan_groups_{}, offsets_fn_{}, scatter_{}, bucket_filter_{};
+    CUfunction histogram_{}, scan_{}, scan_groups_{}, offsets_fn_{}, scatter_{}, bucket_filter_{}, endpoint_filter_{};
     CUfunction pack_{}, active_clear_{}, active_count_fn_{}, active_filter_{}, active_recover_{};
     unsigned batch_limit_ = 1, pending_ = 0;
     bool profile_ = false, sampling_ = false, locality_profile_ = false;

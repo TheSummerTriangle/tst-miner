@@ -137,3 +137,13 @@ ID scatter replace upstream padded buckets and clamped writes; exact shared
 counters replace its two-bit table. Original IDs/endpoints and zero-valued edges
 remain valid. Executor/layout/test glue is project code. See
 [CUDA-BUCKETED.md](../docs/CUDA-BUCKETED.md) for the bounded experiment.
+
+## Phase 2B.6 direct endpoint layout
+
+The new endpoint-plane bucket kernel in `src/cuda/kernels.cu` continues the
+admitted Tromp `mean.cu::Round` high/low endpoint partition and shared degree
+table adaptation (same pinned revision, GPL-2.0-or-later alternative, retained
+Vadura/Tromp notices). Separate uint32 original IDs and uint16 local endpoint
+records, exact prefix capacities and diagnostic decomposition are original project
+code. No new upstream files, source grant or binary is imported. Two-bit degree
+classification is not used. See [CUDA-ENDPOINT-LOCALITY.md](../docs/CUDA-ENDPOINT-LOCALITY.md).

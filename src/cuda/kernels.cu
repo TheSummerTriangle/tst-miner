@@ -60,14 +60,18 @@ __global__ void tst_bucket_offsets(unsigned* offsets, const unsigned* groups,
     if (!b) offsets[buckets]=status[0];
 }
 __global__ void tst_bucket_scatter(const Edge* edges, const std::uint8_t* alive,
-    unsigned* ids, unsigned* cursors, const unsigned* offsets, unsigned* status,
+    unsigned* ids, std::uint16_t* nodes, unsigned* cursors, const unsigned* offsets, unsigned* status,
     unsigned size, unsigned side, unsigned begin, unsigned count) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i<count && alive[begin+i]) {
-        unsigned b=endpoint(edges[begin+i],side)>>12;
+        unsigned node=endpoint(edges[begin+i],side);
+        unsigned b=node>>12;
         unsigned start=offsets[b], end=offsets[b+1];
         unsigned slot=atomicAdd(cursors+b,1u);
-        if (start<=end && end<=size && slot<end-start) ids[start+slot]=begin+i;
+        if (start<=end && end<=size && slot<end-start) {
+            ids[start+slot]=begin+i;
+            if (nodes) nodes[start+slot]=static_cast<std::uint16_t>(node&4095);
+        }
         else atomicExch(status+1,1u); // never write outside the exact bucket range
     }
 }
@@ -95,6 +99,54 @@ __global__ void tst_bucket_filter(const Edge* edges, std::uint8_t* alive,
     for (unsigned i=start+t;i<end;i+=256) {
         unsigned id=ids[i];
         if (!retain(degree[endpoint(edges[id],side)&4095])) { alive[id]=0; ++local_removed; }
+    }
+    for (unsigned d=16;d;d/=2) local_removed+=__shfl_down_sync(0xffffffffu,local_removed,d);
+    if (!(t&31)) warp_removed[t/32]=local_removed;
+    __syncthreads();
+    if (!t) {
+        unsigned total=0;
+        for (unsigned i=0;i<8;++i) total+=warp_removed[i];
+        if (total) atomicAdd(removed,total);
+    }
+}
+
+// Direct SoA records: original uint32 ID plus uint16 local endpoint. The bucket
+// index carries the high endpoint bits. Normal stage 0 never gathers edges[id].
+// Diagnostic stages 1/2/3 split gather, count+classification, and alive filtering.
+__global__ void tst_bucket_endpoint(const Edge* edges, std::uint8_t* alive,
+    const unsigned* ids, std::uint16_t* nodes, const unsigned* cursors, const unsigned* offsets,
+    unsigned* status, unsigned* removed, unsigned size, unsigned side, unsigned first, unsigned stage) {
+    __shared__ unsigned degree[4096];
+    __shared__ unsigned warp_removed[8];
+    unsigned b=first+blockIdx.x, t=threadIdx.x;
+    unsigned start=offsets[b], end=offsets[b+1];
+    if (start>end || end>size || cursors[b]!=end-start) {
+        if (!t) atomicExch(status+1,1u);
+        return;
+    }
+    if (stage==1) {
+        for (unsigned i=start+t;i<end;i+=256)
+            nodes[i]=static_cast<std::uint16_t>(endpoint(edges[ids[i]],side)&4095);
+        return;
+    }
+    if (stage!=3) {
+        for (unsigned i=t;i<4096;i+=256) degree[i]=0;
+        __syncthreads();
+        for (unsigned i=start+t;i<end;i+=256) atomicAdd(degree+(nodes[i]&4095),1u);
+        __syncthreads();
+    }
+    if (stage==2) {
+        for (unsigned i=start+t;i<end;i+=256) {
+            unsigned node=nodes[i]&4095;
+            nodes[i]=static_cast<std::uint16_t>(node|(retain(degree[node]) ? 0x8000 : 0));
+        }
+        return;
+    }
+    unsigned local_removed=0;
+    for (unsigned i=start+t;i<end;i+=256) {
+        const auto node=nodes[i];
+        const bool keep=stage==3 ? (node&0x8000)!=0 : retain(degree[node&4095]);
+        if (!keep) { alive[ids[i]]=0; ++local_removed; }
     }
     for (unsigned d=16;d;d/=2) local_removed+=__shfl_down_sync(0xffffffffu,local_removed,d);
     if (!(t&31)) warp_removed[t/32]=local_removed;

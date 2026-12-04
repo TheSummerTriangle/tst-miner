@@ -192,6 +192,14 @@ void bounds() {
     const auto bucket_plan=memory_plan({29},{},bucket_options);
     check(bucket_plan.buckets==131072 && bucket_plan.degree_bytes==4ULL*(1u<<29)+1050636 &&
           bucket_plan.device_bytes==plan.device_bytes+1050636,"bucket memory bound arithmetic");
+    bucket_options.endpoint_locality=true; bucket_options.bucketed_trimming=false;
+    const auto endpoint_plan=memory_plan({29},{},bucket_options);
+    check(endpoint_plan.device_bytes==bucket_plan.device_bytes+2ULL*(1u<<29) && endpoint_plan.total_bytes()<8589934592ULL,
+          "direct endpoint plan escaped its 8 GiB payload bound");
+    h.options.endpoint_locality=true;
+    limit={}; limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
+    check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"endpoint plane escaped memory budget");
+    h.options.endpoint_locality=false;
     h.options.bucketed_trimming=true;
     limit={}; limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"bucket metadata escaped memory budget");
@@ -288,7 +296,7 @@ public:
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
     void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (armed() && (stage_ == 1 || (stage_ == 3 && packed_))) stop_.request_stop(); }
-    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); }
+    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); if(armed() && stage_==4) stop_.request_stop(); }
     void reset_counter() override { inner_->reset_counter(); }
     std::uint32_t counter() override { return inner_->counter(); }
     void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); }
@@ -393,7 +401,7 @@ void native_reduced(int ordinal) {
         condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
-    SolverOptions options; options.ordinal = ordinal; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    SolverOptions options; options.ordinal = ordinal; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
@@ -415,7 +423,7 @@ void native_reduced(int ordinal) {
         }
     }
     gpu.release_resources();
-    if (options.bucketed_trimming) {
+    if (options.bucketed_trimming || options.endpoint_locality) {
         CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
         });
@@ -442,14 +450,14 @@ void native_reduced(int ordinal) {
         rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
     }
     check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
-    for (unsigned stage : {0u, 1u, 2u, 3u}) {
+    for (unsigned stage : {0u, 1u, 2u, 3u, 4u}) {
         bool packed=false;
         std::stop_source stale;
         CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
             return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,stage,packed);
         });
         auto cancelled = cancellable.solve(solver::synthetic_job(0,18),{},stale.get_token());
-        if(stage>=2 && !packed) {
+        if((stage==2 || stage==3) && !packed) {
             check(cancelled.status==solver::Status::complete, "control path failed without compaction"); continue;
         }
         check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
@@ -500,7 +508,7 @@ void native_full(int ordinal) {
     solver::Limits limits{8589934592ULL,300000000000ULL,16};
     for (bool enabled : {false,true}) {
         auto& capture=enabled ? bucket : control;
-        SolverOptions options; options.ordinal=ordinal; options.bucketed_trimming=enabled;
+        SolverOptions options; options.ordinal=ordinal; options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.bucketed_trimming=enabled && !options.endpoint_locality;
         CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
         });

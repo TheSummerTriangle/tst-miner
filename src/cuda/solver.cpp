@@ -131,10 +131,12 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
     plan.edges = std::uint32_t{1} << graph.edge_bits;
     plan.survivor_capacity = std::min(plan.edges, options.survivor_capacity);
     // Device: endpoints 8N + live bytes N + one partition's degree array 4N.
-    plan.buckets = options.bucketed_trimming ? std::max(1u, plan.edges >> 12) : 0;
-    // Reuse 4N degree bytes for bucket IDs. Counts, exact offsets, scan groups and
-    // total/overflow status are the only extra device storage (1,050,636 at 29 bits).
-    plan.degree_bytes = 4ULL*plan.edges;
+    plan.endpoint_locality=options.endpoint_locality;
+    plan.buckets = (options.bucketed_trimming || options.endpoint_locality) ? std::max(1u, plan.edges >> 12) : 0;
+    // Reuse 4N degree bytes for bucket IDs; direct layout adds a 2N-byte endpoint
+    // plane. Counts, exact offsets, scan groups and total/overflow status add
+    // 1,050,636 metadata bytes at 29 bits.
+    plan.degree_bytes = (plan.endpoint_locality ? 6ULL : 4ULL)*plan.edges;
     if (plan.buckets) plan.degree_bytes += 4ULL*(2*plan.buckets+1+(plan.buckets+255)/256+2);
     plan.device_bytes = 9ULL*plan.edges + plan.degree_bytes + 12ULL*plan.survivor_capacity + 4;
     // Host: records 12C + labels 8C + heads 8C + links 16C + visited 2C.
@@ -232,7 +234,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets)) {
+        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }

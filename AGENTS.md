@@ -60,20 +60,22 @@
 
 ## Current checkpoint
 
-Phase 2B.5 complete on phase2b/cuda-bucketed, based on 3638ca7. Bounded Tromp-style
-bucket/shared counting prototype is opt-in only (`--bucketed`); rejected as default.
-Three alternating three-graph pairs: median steady control/bucket throughput
-0.809102 / 0.788755 graphs/s, graph 1.235939 / 1.267821 s, trim 1.038583 /
-1.074205 s; sampled VRAM 6856 / 6858 MiB. All three regress; retain persistent
-exact-degree control and active compaction; two-bit classification stays disabled.
-Prototype reuses degree storage for original IDs, adds 1,050,636 metadata bytes,
-and fails closed on bucket overflow/population mismatch. Seed 0 nonce 41 recovers
-the exact retained 32-edge synthetic proof on both paths (official Swap accepts);
-132,054 exact final survivors agree. This is NOT the historical mainnet fixture.
-1272 host, 394 control / 398 bucket native assertions, five focused CTest checks,
-and four focused sanitizers pass. Next measured prototype cost is combined shared
-count/filter (479 ms across eight early passes, including endpoint gathers).
-See docs/CUDA-BUCKETED.md and benchmarks/phase2b5-bucketed.json. Historical mainnet
-fixture/consensus/stability/release gates remain open. No Atlas operations, mining,
-merge, daemon restart, system changes or Vega modifications. Commit/push and stop;
-no further optimization authorized.
+Phase 2B.6 complete on phase2b/cuda-endpoint-locality, based on accepted 5149489.
+One direct uint16 endpoint-plane layout retained opt-in (`--endpoint-locality`).
+Persistent exact-degree/active-compaction solver remains default as instructed;
+two-bit classification and old ID-only bucket prototype remain disabled by default.
+Three alternating three-graph pairs: median steady control/direct throughput
+0.793198 / 0.850622 graphs/s (+7.24%), graph 1.260720 / 1.175610 s, trimming
+1.044106 / 0.964780 s; sampled VRAM 6856 / 7882 MiB. All pairs improve. Extra
+endpoint plane costs 1 GiB; total payload bound 8,069,321,104 fits 8 GiB budget.
+132,054 exact final survivors and retained seed-0 nonce-41 proof agree with control;
+official Swap accepts. Historical mainnet fixture gate remains OPEN.
+1274 host, 396 control / 400 direct native assertions, five focused CTest checks,
+four focused direct sanitizers and split-diagnostic memcheck pass. Overflow,
+scan-group boundary, reuse and queued-filter/stale cancellation checks pass.
+Diagnostic split of eight early passes: gather/materialization 213.276 ms,
+count/classify 43.875 ms, filtering 128.450 ms (not additive attribution of old
+479 ms fused phase). Direct fused count/filter 137.245 ms; next measured cost is
+prefix/scatter at 488.102 ms. See docs/CUDA-ENDPOINT-LOCALITY.md and benchmark JSON.
+No Atlas operations, mining, merge, daemon restart, system or Vega modifications.
+Commit/push and stop; no further optimization authorized.

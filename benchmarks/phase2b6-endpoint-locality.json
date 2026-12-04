@@ -1,0 +1,248 @@
+{
+  "phase": "2B.6",
+  "base_commit": "5149489",
+  "selection": "one direct endpoint layout retained opt-in; persistent control remains default as instructed",
+  "hardware": {
+    "gpu": "RTX 3080 12 GB",
+    "sm": "8.6",
+    "driver": "621.01",
+    "toolkit": "CUDA 13.5.37",
+    "os": "Windows",
+    "power_limit_watts": 350,
+    "clocks": "stock dynamic; unchanged"
+  },
+  "preimplementation_estimate": {
+    "selected_record": "uint32 original ID plus uint16 local endpoint, separate arrays; bucket carries high endpoint bits",
+    "extra_plane_bytes": 1073741824,
+    "device_payload_bytes": 8057260048,
+    "total_payload_bound_bytes": 8069321104,
+    "sampled_peak_projection_mib": 7882,
+    "payload_budget_bytes": 8589934592,
+    "logical_bucket_read_bytes_per_live_edge": {
+      "id_only": 16,
+      "direct": "4 + 4*removed_fraction"
+    },
+    "extra_scatter_store_bytes_per_live_edge": 2,
+    "limits": "Logical bytes exclude sector amplification, atomics, metadata and alive writes. No bandwidth/throughput prediction is a measurement."
+  },
+  "command": "--run --allow-full-size --edge-bits 29 --seed 0 --nonce 0 --graphs 3 --memory-bytes 8589934592 --work-steps 300000000000 --timeout-ms 60000",
+  "method": "Control then endpoint, three alternating process pairs. One cold graph then two steady graphs each. Persistence and compaction on; two-bit classification, old bucket layout and profilers off. Endpoint adds --endpoint-locality. Rate is completed graphs/s.",
+  "safety": {
+    "watchdog_seconds": 75,
+    "sample_interval_ms_plus_query_cost": 200,
+    "thermal_stop_c": 80,
+    "reserve_mib": 512,
+    "idle_required": true
+  },
+  "pairs": [
+    {
+      "pair": 1,
+      "control": {
+        "steady_graph_seconds": 1.29528315,
+        "steady_trimming_seconds": 1.0845387,
+        "steady_graphs_per_second": 0.772031968454,
+        "cold_start_seconds": 1.5349274,
+        "final_cleanup_seconds": 0.06636,
+        "batch_wall_seconds": 4.1994247,
+        "batch_graphs_per_second": 0.714383567825,
+        "sampled_peak_mib": 6856,
+        "sampled_peak_temperature": 40.72,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 6982467588
+      },
+      "endpoint": {
+        "steady_graph_seconds": 1.18899535,
+        "steady_trimming_seconds": 0.9909056,
+        "steady_graphs_per_second": 0.841046182393,
+        "cold_start_seconds": 1.4376908,
+        "final_cleanup_seconds": 0.0779009,
+        "batch_wall_seconds": 3.899303,
+        "batch_graphs_per_second": 0.76936826915,
+        "sampled_peak_mib": 7882,
+        "sampled_peak_temperature": 42.5,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 8057260048
+      }
+    },
+    {
+      "pair": 2,
+      "control": {
+        "steady_graph_seconds": 1.2300854,
+        "steady_trimming_seconds": 1.02550135,
+        "steady_graphs_per_second": 0.812951686119,
+        "cold_start_seconds": 1.5362574,
+        "final_cleanup_seconds": 0.0648525,
+        "batch_wall_seconds": 4.0712007,
+        "batch_graphs_per_second": 0.736883347461,
+        "sampled_peak_mib": 6856,
+        "sampled_peak_temperature": 41.94,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 6982467588
+      },
+      "endpoint": {
+        "steady_graph_seconds": 1.17561005,
+        "steady_trimming_seconds": 0.9647801,
+        "steady_graphs_per_second": 0.850622193983,
+        "cold_start_seconds": 1.5158018,
+        "final_cleanup_seconds": 0.0967384,
+        "batch_wall_seconds": 3.9682056,
+        "batch_graphs_per_second": 0.756009214845,
+        "sampled_peak_mib": 7882,
+        "sampled_peak_temperature": 43.16,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 8057260048
+      }
+    },
+    {
+      "pair": 3,
+      "control": {
+        "steady_graph_seconds": 1.26072005,
+        "steady_trimming_seconds": 1.04410555,
+        "steady_graphs_per_second": 0.793197506457,
+        "cold_start_seconds": 1.5226162,
+        "final_cleanup_seconds": 0.0662983,
+        "batch_wall_seconds": 4.1160993,
+        "batch_graphs_per_second": 0.7288453901,
+        "sampled_peak_mib": 6856,
+        "sampled_peak_temperature": 41.97,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 6982467588
+      },
+      "endpoint": {
+        "steady_graph_seconds": 1.15668735,
+        "steady_trimming_seconds": 0.9597166,
+        "steady_graphs_per_second": 0.86453785459,
+        "cold_start_seconds": 1.4648939,
+        "final_cleanup_seconds": 0.0728337,
+        "batch_wall_seconds": 3.8572434,
+        "batch_graphs_per_second": 0.777757504232,
+        "sampled_peak_mib": 7882,
+        "sampled_peak_temperature": 44.09,
+        "baseline_mib": 0,
+        "after_mib": 0,
+        "survivors": [
+          118887,
+          126767,
+          127221
+        ],
+        "device_payload_bytes": 8057260048
+      }
+    }
+  ],
+  "medians": {
+    "control": {
+      "steady_graph_seconds": 1.26072005,
+      "steady_trimming_seconds": 1.04410555,
+      "steady_graphs_per_second": 0.793197506457,
+      "sampled_peak_mib": 6856
+    },
+    "endpoint": {
+      "steady_graph_seconds": 1.17561005,
+      "steady_trimming_seconds": 0.9647801,
+      "steady_graphs_per_second": 0.850622193983,
+      "sampled_peak_mib": 7882
+    }
+  },
+  "matched_summaries": {
+    "graphs": 9,
+    "equal": [
+      "nonce",
+      "work_steps",
+      "survivors",
+      "trim_passes",
+      "candidates"
+    ],
+    "passes_each": 128,
+    "candidates_each": 0
+  },
+  "correctness": {
+    "host_assertions": 1274,
+    "native_control_assertions": 396,
+    "native_endpoint_assertions": 400,
+    "native_split_assertions": 400,
+    "full_size_assertions": 9,
+    "full_size_seed": 0,
+    "full_size_nonce": 41,
+    "exact_full_size_survivors": 132054,
+    "proof": "same retained 32 edges recovered on both paths; official Swap verification passes",
+    "focused_ctest_passed": 5,
+    "historical_mainnet_fixture_gate": "OPEN",
+    "retained_bucket_assertions": 400,
+    "split_memcheck_assertions": 400,
+    "conflicting_selectors_exit": 2
+  },
+  "sanitizers": {
+    "memcheck": {
+      "assertions": 400,
+      "errors": 0,
+      "hazards": 0,
+      "suppression": false
+    },
+    "racecheck": {
+      "assertions": 400,
+      "errors": 0,
+      "hazards": 0,
+      "suppression": false
+    },
+    "initcheck": {
+      "assertions": 400,
+      "errors": 0,
+      "hazards": 0,
+      "suppression": false
+    },
+    "synccheck": {
+      "assertions": 400,
+      "errors": 0,
+      "hazards": 0,
+      "suppression": false
+    }
+  },
+  "diagnostic_profile_ms": {
+    "note": "Separate instrumented seed-0 nonce-0 graphs; each sum covers eight early partition passes. Stream spans include host gaps. Split adds endpoint materialization and classification stores, barriers and launches; these do not add up to the original fused 479 ms. Not uninstrumented benchmark results or hardware stall counters.",
+    "split": {
+      "gather_materialize": 213.27551,
+      "count_classify": 43.875040000000006,
+      "filter": 128.44957
+    },
+    "direct": {
+      "histogram": 54.61549,
+      "prefix_scatter": 488.1015,
+      "fused_count_filter": 137.24497
+    },
+    "active": {
+      "0": 100.97335199999998,
+      "1": 103.29843399999996,
+      "2": 63.06066999999999
+    }
+  }
+}
