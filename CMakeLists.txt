@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(tst_miner VERSION 0.1.0 LANGUAGES C CXX)
+# Keep executables in the binary dir root regardless of VS multi-config subdirectory.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(_cfg Release Debug RelWithDebInfo MinSizeRel)
+    string(TOUPPER "${_cfg}" _CFG)
+    set("CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_CFG}" "${CMAKE_BINARY_DIR}")
+endforeach()
 
 add_library(tst_blake2 STATIC third_party/swap-c29/blake2b-ref.c)
 target_include_directories(tst_blake2 PUBLIC third_party/swap-c29)

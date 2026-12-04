@@ -63,6 +63,9 @@ public:
     virtual void trim_round_done(std::uint32_t, std::uint32_t, std::stop_token) {}
     virtual void read(std::span<algorithm::Survivor>) = 0;
     virtual Gen2dResult validate_gen2d(const c29s::Keys&) { return {}; }
+    // Called inside session->with_context() after a graph completes. Used by
+    // gen2d capture wrapper to run validate_gen2d while the context is current.
+    virtual void on_solve_complete() {}
 };
 using ExecutorFactory = std::function<std::unique_ptr<Executor>(
     const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>;

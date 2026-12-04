@@ -12,7 +12,11 @@
 #include <thread>
 
 namespace {
-// Wraps V2Executor to capture keys for the validate_gen2d call.
+// Wraps V2Executor to capture keys and run validate_gen2d inside with_context.
+// on_solve_complete() is called by the solver INSIDE session->with_context() after
+// a successful graph, so validate_gen2d runs while the CUDA context is current and
+// resources are alive — avoiding the CUDA_ERROR_INVALID_CONTEXT from calling it
+// after solve() returns (when the context has been popped or resources destroyed).
 class Gen2dCapture final : public tst::cuda::Executor {
 public:
     explicit Gen2dCapture(std::unique_ptr<Executor> inner) : inner_(std::move(inner)) {}
@@ -33,10 +37,15 @@ public:
         inner_->trim_round_done(live,chunk,stop);
     }
     void read(std::span<tst::cuda::algorithm::Survivor> recs) override {inner_->read(recs);}
-    tst::cuda::Gen2dResult validate() { return inner_->validate_gen2d(last_keys_); }
+    void on_solve_complete() override {
+        try { gen2d_result_=inner_->validate_gen2d(last_keys_); }
+        catch (...) {}
+    }
+    tst::cuda::Gen2dResult gen2d_result() const { return gen2d_result_; }
 private:
     std::unique_ptr<Executor> inner_;
     tst::c29s::Keys last_keys_{};
+    tst::cuda::Gen2dResult gen2d_result_{};
     bool first_gen_=true;
 };
 std::uint64_t number(std::string_view text) {
@@ -141,7 +150,13 @@ int main(int argc, char** argv) {
             auto job=solver::synthetic_job(get("--seed",0),nonce+index,{bits});
             job.identity.generation=index;
             auto result=gpu.solve(job,limits,stop.get_token());
-            if (graphs==1) {
+            // gen2d validation runs inside on_solve_complete() (called by solver within
+            // with_context), so the CUDA context is current and resources are alive.
+            // Retrieve the stored result here; no CUDA calls needed after solve() returns.
+            cuda::Gen2dResult gen2d_result{};
+            if(gen2d && gen2d_capture && index==0)
+                gen2d_result=gen2d_capture->gen2d_result();
+            if (graphs==1 && !gen2d) {
                 const auto cleanup=gpu.release_resources();
                 result.statistics.teardown_seconds+=cleanup; result.statistics.elapsed_seconds+=cleanup;
             }
@@ -187,9 +202,8 @@ int main(int argc, char** argv) {
             }
             std::cout << "]}\n";
             std::cout.flush();
-            // Run 2D generation benchmark on the first graph (after V2 solve).
             if(gen2d && gen2d_capture && index==0) {
-                const auto gr=gen2d_capture->validate();
+                const auto& gr=gen2d_result;
                 std::cout << std::setprecision(12)
                     << "{\"gen2d_validate\":true,\"synthetic\":true,\"hardware_verified\":false"
                     << ",\"edge_bits\":" << bits

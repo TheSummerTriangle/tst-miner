@@ -333,6 +333,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                     }
                 }
                 control.check(); result.statistics.graphs_completed = 1;
+                executor->on_solve_complete();
             }, stop);
     } catch (const Halt& halted) { result.status = halted.status; }
     catch (const Error& error) {

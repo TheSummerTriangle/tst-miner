@@ -25,6 +25,8 @@ public:
         checked(cuDeviceGetAttribute(&minor,CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR,dev),"V2 minor");
         if(major!=8 || minor!=6 || major*10+minor<TST_CUDA_PTX_ARCH)
             throw Error(ErrorCode::invalid_device,"V2 feasibility prototype requires SM 8.6");
+        checked(cuCtxGetCurrent(&context_),"V2 get context");
+        if(!context_) throw Error(ErrorCode::driver,"V2 no current context at construction");
         try {
             checked(cuModuleLoadData(&module_,tst_cuda_ptx),"V2 module");
             checked(cuModuleGetFunction(&generate_,module_,"tst_v2_generate"),"V2 generate");
@@ -131,6 +133,12 @@ public:
     // counts_b_ layout during gen2d: [0..buckets_2d*4) counts, [buckets_2d*4..+8) xor_accum.
     Gen2dResult validate_gen2d(const c29s::Keys& keys) override {
         // Phase 2F.1: two-dimensional 64×64 layout. Requires ≥4096 edges.
+        // Push context only if not already current (called inside with_context from
+        // on_solve_complete, so context is already set; push only for standalone callers).
+        CUcontext current_ctx=nullptr; cuCtxGetCurrent(&current_ctx);
+        const bool need_push=(current_ctx!=context_);
+        if(need_push) checked(cuCtxPushCurrent(context_),"gen2d push context");
+        struct CtxGuard { bool push; ~CtxGuard() noexcept { if(push){CUcontext c;cuCtxPopCurrent(&c);} } } ctx_guard{need_push};
         static constexpr unsigned U_BKTS = 64u, V_BKTS = 64u, BKTS2D = U_BKTS * V_BKTS;
         // shared mem = GEN2D_V_BKTS * GEN2D_MAG * 8 (Edges) + GEN2D_V_BKTS * 4 (counts)
         static constexpr unsigned SHMEM = 64u * 24u * 8u + 64u * 4u; // 12544 bytes
@@ -162,7 +170,7 @@ public:
                           &u_local_bits,&v_local_bits,&ub,&error_};
             checked(cuLaunchKernel(gen2d_sweep_,blocks_per_sweep,1,1,256,1,1,
                                    SHMEM,stream_,args,nullptr),"gen2d sweep");
-            if(++pending_==32) sync();
+            if((ub & 15)==15) sync(); // sync every 16 sweeps (~1.6s) to stay under Windows TDR
         }
         // XOR-hash 2D output (256 threads per bucket-block)
         void* hargs[]={&w_.edges,&counts_2d,&cap_2d,&xor_accum};
@@ -237,6 +245,7 @@ private:
         if(module_) {record(cuModuleUnload(module_));module_=nullptr;}
     }
     Workspace w_;MemoryPlan p_;std::shared_ptr<CleanupStatus> cleanup_;
+    CUcontext context_=nullptr;
     CUmodule module_=nullptr;CUstream stream_=nullptr;
     CUfunction generate_{},trim_{},hash_{},recover_{},gen2d_sweep_{},gen2d_xhash_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
