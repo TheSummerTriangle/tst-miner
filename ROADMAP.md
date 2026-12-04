@@ -10,7 +10,7 @@ speed; every release remains free with zero developer fees.
 | Phase 1 — correctness foundation | CMake/C++20 CPU-only library and CLI verifier; deterministic public positive/negative fixtures; exact Cuckaroo29s hashing, target and nonce semantics; bounded mock pool and node replay | Phase 1A verifier implemented; positive-fixture acceptance blocked; protocol replay deferred |
 | Phase 1B — CPU reference | Single-thread deterministic CPU solver; safe reduced offline harness, measurements and explicit incomplete-search status | Implemented on separate branch; mainnet acceptance remains blocked |
 | Phase 1C — offline protocol lifecycle | Native Swap protocol client, bounded loopback runner, deterministic mock pool and solver/session tests | Implemented on separate branch; mainnet acceptance remains blocked |
-| Phase 2A — CUDA solver | Optional CUDA generation/trimming, bounded CPU cycle recovery, CPU verification and deterministic reduced harness | Native reduced proofs/build pass on separate branch; WDDM sanitizer and mainnet gates open |
+| Phase 2A — CUDA solver | Optional CUDA generation/trimming, bounded CPU cycle recovery, CPU verification and deterministic reduced harness | Native reduced/sanitizer checks and bounded full-size feasibility pass on separate branch; mainnet gate open |
 | Phase 2 — minimal headless miner | Audited reference solver integration, CUDA Ampere and OpenCL Vega paths; explicit start; CPU verification of all proofs; one GPU per run; memory/error/cancellation handling; public-pool dialect tests | Planned |
 | Phase 3 — local autonomy | Official local node manager; direct solo mining; modernized micropool service if licensing permits; one receiving address, loopback defaults, optional authenticated LAN workers; no custodial payouts | Planned |
 | Phase 4 — measured efficiency and scale | Reproducible comparison runs; safe kernel autotuning; three profiles; telemetry; multiple and mixed GPUs; Vega 64/Polaris and further architecture validation | Planned |
@@ -46,9 +46,9 @@ or mainnet acceptance follows. The existing daemon is outside this assignment.
 [CUDA solver source](docs/CUDA.md), based on preparation `129746a`, implements
 Tromp-derived Cuckaroo generation/leaf peeling, exact bounded survivor handling,
 CPU cycle discovery/recovery and independent proof verification. CPU/emulated
-checks use reduced jobs and the admitted Swap oracles; no native compilation,
-GPU execution or performance claim follows. Next gate: authorized Atlas toolkit
-build and reduced offline differential/sanitizer checks before any full-size run.
+checks use reduced jobs and the admitted Swap oracles. Native build, reduced
+differential checks, all four Compute Sanitizer tools and bounded synthetic full-size
+feasibility pass; see docs/CUDA-VALIDATION.md for measurement boundaries.
 Fixture acquisition remains suspended pending migration; its files are preserved
 and the authoritative mainnet proof gate remains open. No main merge.
 

@@ -227,6 +227,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                     if (count) {
                         auto records = std::make_unique<algorithm::Survivor[]>(count);
                         control.perform(count, [&] { executor->read({records.get(), count}); });
+                        Timer cpu_timer{result.statistics.cpu_recovery_seconds};
                         Recovery recovery(records.get(), count, job, limits, result, control);
                         result.statistics.host_payload_bytes = 46ULL*count + slots;
                         result.statistics.workspace_peak_bytes = plan.device_bytes + result.statistics.host_payload_bytes;

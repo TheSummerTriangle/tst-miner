@@ -1,9 +1,9 @@
 # Native CUDA validation — 2026-12-03
 
 Branch `phase2a/cuda-validation`, based on solver `9918275`.
-**Partial qualification: native reduced correctness passes; sanitizer gate blocked.**
-The authoritative positive mainnet fixture gate remains open. No 29-bit graph,
-live mining, public pool connection or optimization benchmark was executed.
+**Native reduced correctness and all four sanitizer checks pass.**
+The authoritative positive mainnet fixture gate remains open. Bounded synthetic
+29-bit feasibility execution passed; no live mining or optimization campaign.
 
 ## Environment and installation
 
@@ -63,14 +63,70 @@ clocks, power settings, routing, existing projects and suspended node preserved.
   memory, baseline/after **0 MiB**, peak temperature 28.25°C. This is a sampled
   high-water observation, not an exact peak or a full-size memory requirement.
 
-## Confirmed remaining blocker
+## Sanitizer completion and bounded full-size feasibility
 
-Compute Sanitizer memcheck could not initialize its WDDM debugger interface:
-exit 99 with eight initialization errors. Its leak summary is **not a successful
-memory-safety result**. NVIDIA's supplied EnableDebuggerInterface.bat writes
-`HKLM\SOFTWARE\NVIDIA Corporation\GPUDebugger\EnableInterface=1`. That driver-debug
-configuration was not changed under the no-driver-changes constraint. No retry
-without new authorization/evidence. Native tests passed, but Phase 2A-Test
-acceptance remains open until instrumentation works and memcheck passes.
-No further GPU jobs were run after this blocker. Full-size, Windows release,
-performance/stability and authoritative mainnet consensus qualification remain open.
+Explicit operator authorization resolved the WDDM initialization blocker using
+[NVIDIA's documented debugging interface](https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/#windows-specific-behavior).
+Original registry key and EnableInterface value were both absent (recorded before
+writing). Created HKLM\SOFTWARE\NVIDIA Corporation\GPUDebugger\EnableInterface as
+DWORD 1; left enabled. Original and final GraphicsDrivers Tdr* value sets were
+both empty; no TDR settings changed. No driver, tuning, network, daemon or Vega
+infrastructure changes.
+
+Compute Sanitizer 2026.4.0.0 ran each tool against `tst-cuda-solver-tests --native
+--run`, with `--error-exitcode 99`; memcheck also used `--leak-check full`.
+All eight reduced native assertions passed under each tool:
+
+| Tool | Exit | Result |
+| --- | --- | --- |
+| memcheck | 0 | 0 errors; 0 bytes leaked in 0 allocations |
+| racecheck | 0 | 0 hazards, errors or warnings |
+| initcheck | 0 | 0 errors |
+| synccheck | 0 | 0 errors |
+
+These are focused reduced-graph checks, not full-size sanitizer coverage.
+Racecheck checks shared-memory hazards; these kernels use global storage/atomics.
+No CUDA defect was confirmed. Added `cpu_recovery_seconds` to distinguish CPU
+allocation/adjacency/cycle search from the existing recovery interval, which also
+includes GPU compaction and transfer. Native Release rebuild and 1,228 host/emulated
+assertions pass; native memcheck passes again after the host timing addition.
+Kernels and consensus behavior unchanged.
+
+Two single-graph offline synthetic feasibility executions completed: the first
+established execution, the second measured the new CPU-only timer. No sweep,
+warmup campaign or optimization. Both used seed 0, nonce 0, 29 bits, 64 trim
+rounds (128 partition passes), default survivor capacity 262144, default 16 proof
+slots and device 0. CLI arguments:
+
+```
+--run --allow-full-size --edge-bits 29 --seed 0 --nonce 0
+--memory-bytes 8589934592 --work-steps 300000000000 --timeout-ms 60000
+```
+
+Resource controls: 8 GiB combined payload budget, 512 MiB free-device reserve,
+60-second cooperative deadline, 75-second external process-tree watchdog,
+identity/sensor validation and 80 C thermal stop. Monitor samples every 200 ms
+plus query overhead; no other GPU workload was observed (baseline VRAM 0 MiB).
+
+| Measurement | Initial run | CPU-timed run |
+| --- | ---: | ---: |
+| Graph execution, including setup/cleanup | 4.3410446 s | 4.7717717 s |
+| Completed graphs/s | 0.2303593 | 0.2095658 |
+| Generation | 0.1456622 s | 0.1255316 s |
+| Trimming | 3.7710518 s | 4.1941939 s |
+| Recovery including compaction/transfer | 0.0623303 s | 0.0792851 s |
+| CPU cycle recovery | not separately instrumented | 0.0702812 s |
+| Sampled total peak VRAM | 6856 MiB | 6856 MiB |
+| Sampled peak GPU temperature | 35 C | 34.72 C |
+
+Each graph generated 536870912 edges, retained 118887 survivors and completed
+207233175133 work steps, with zero candidates. Device payload 6982467588 bytes;
+combined payload high-water 6987938822 bytes. Physical VRAM sampling is a lower
+bound on the actual peak; payload accounting excludes driver overhead. VRAM
+returned to 0 MiB after each run. These isolated measurements establish bounded
+execution feasibility, not sustained mining throughput or proof qualification.
+
+Authoritative positive mainnet fixture, consensus acceptance, stability and
+release gates remain open. No merge, live mining or Swap daemon restart.
+Private raw logs, monitoring JSON and original registry receipt are retained outside
+Git; only synthetic measurements and sanitized environment details are published.

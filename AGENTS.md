@@ -66,7 +66,8 @@ Native Release build on RTX 3080 12 GB / Windows 11 / driver 621.01 / CUDA 13.5.
 MSVC toolset 14.52.37025 passes. Seven focused CTest checks and eight native reduced
 assertions pass, including a real 10-bit positive proof against the reduced Swap
 oracle, CPU agreement at 10/12 bits, allocation caps and cancellation after a real
-kernel. No full-size graph or mainnet qualification. Windows portability changes:
+kernel. Bounded full-size feasibility subsequently passed; mainnet qualification
+remains open. Windows portability changes:
 NOMINMAX for Stratum and a test-only MSVC x64 sys/param endian shim; official
 consensus source stays unmodified. Native-only test extensions are explicitly opt-in.
 
@@ -78,12 +79,11 @@ reused. Exact original SSH policy restored; connectivity verified, temporary pro
 settings/tunnels/listeners removed. Driver, GPU controls, existing projects and
 suspended Swap node preserved. Private installation receipts remain outside Git.
 
-STOP: Compute Sanitizer memcheck cannot initialize WDDM debugger interface (exit
-99, eight initialization errors). NVIDIA's EnableDebuggerInterface.bat enables
-HKLM NVIDIA Corporation/GPUDebugger EnableInterface; not executed under the
-no-driver-changes constraint. No further GPU tests or repeated installer attempts.
-Next task needs a scoped resolution of this debugger setting, then one focused
-memcheck pass. Sanitizer acceptance, authoritative mainnet fixture, full-size,
-stability/performance and release qualification remain open. Never call the leak
-summary a memcheck pass. No live mining, pool hosting, GUI or Vega infrastructure
-work. Stop after committing/pushing the validation changes; never merge to main.
+Current validation continuation: all four Compute Sanitizer tools pass the eight
+native reduced assertions (zero errors/hazards/leaks); documented WDDM debugger
+EnableInterface was explicitly authorized, originally absent, now DWORD 1.
+TDR unchanged. Two bounded synthetic 29-bit graphs complete with zero candidates;
+CPU-only recovery timer added and checked. See docs/CUDA-VALIDATION.md.
+Authoritative mainnet fixture, consensus/stability/release gates remain open.
+No merge, live mining, daemon restart or Vega infrastructure work. Task complete
+after committing/pushing this branch; further benchmarks/optimization need approval.

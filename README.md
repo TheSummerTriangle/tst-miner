@@ -7,15 +7,15 @@ open-source Swap miner we can build and validate. TST Miner is completely free,
 with **permanently zero developer fees**. There will be no fee mining, mandatory
 accounts, telemetry, advertisements or required proprietary services.
 
-**Status: Native reduced CUDA correctness checked on RTX 3080; sanitizer acceptance pending.**
+**Status: Native reduced CUDA correctness checked on RTX 3080; four sanitizer checks pass.**
 Phase 1A positive-mainnet-proof acceptance remains blocked.
 The offline library and CLI build on Debian/GCC. Component/differential tests
 pass, but no authoritative full-size positive proof fixture has been established.
 **Consensus compatibility is not yet declared.** The new solver runs bounded,
-reduced synthetic jobs only in offline CLIs, including a bounded loopback mock-pool
+synthetic jobs in offline CLIs, including a bounded loopback mock-pool
 session. The optional CUDA source adds edge generation, exact trimming and bounded
 CPU cycle recovery/verification. Native reduced proofs pass the CPU/reference oracles;
-full-size execution and sanitizer qualification remain open. There is no live miner, pool service or GUI. No GPU
+bounded full-size feasibility passes; mainnet qualification remains open. There is no live miner, pool service or GUI. No GPU
 support or mainnet performance result is verified by TST Miner.
 This project is independent of Vega.cpp and Vega Control Center.
 
@@ -62,7 +62,7 @@ compatibility claim.
 - [CPU solver](docs/CPU-SOLVER.md): reduced offline jobs, backend interface and measurements.
 - [Stratum client](docs/STRATUM.md): offline protocol lifecycle and localhost mock.
 - [CUDA preparation](docs/CUDA.md): optional solver, resource bounds and CPU/native validation controls.
-- [Native CUDA validation](docs/CUDA-VALIDATION.md): scoped results and remaining WDDM sanitizer blocker.
+- [Native CUDA validation](docs/CUDA-VALIDATION.md): scoped sanitizer and bounded full-size feasibility results.
 - [Agent guidance](AGENTS.md): scope and development rules.
 
 ## Repository layout
