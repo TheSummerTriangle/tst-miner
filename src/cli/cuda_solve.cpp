@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (c) 2026 TST Miner contributors
 #include "tst/cuda_execution.hpp"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
@@ -11,6 +12,33 @@
 #include <thread>
 
 namespace {
+// Wraps V2Executor to capture keys for the validate_gen2d call.
+class Gen2dCapture final : public tst::cuda::Executor {
+public:
+    explicit Gen2dCapture(std::unique_ptr<Executor> inner) : inner_(std::move(inner)) {}
+    void begin_graph() override { inner_->begin_graph(); first_gen_=true; }
+    tst::cuda::ExecutionTimings timings() const override { return inner_->timings(); }
+    void generate(const tst::c29s::Keys& k,std::uint32_t b,std::uint32_t n) override {
+        if(first_gen_){last_keys_=k;first_gen_=false;}
+        inner_->generate(k,b,n);
+    }
+    void clear_degrees(std::uint32_t b,std::uint32_t n) override {inner_->clear_degrees(b,n);}
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override {inner_->count_degrees(s,b,n);}
+    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override {inner_->filter(s,b,n);}
+    void reset_counter() override {inner_->reset_counter();}
+    std::uint32_t counter() override {return inner_->counter();}
+    void compact(std::uint32_t b,std::uint32_t n) override {inner_->compact(b,n);}
+    std::uint64_t compaction_work(std::uint32_t live) const override {return inner_->compaction_work(live);}
+    void trim_round_done(std::uint32_t live,std::uint32_t chunk,std::stop_token stop) override {
+        inner_->trim_round_done(live,chunk,stop);
+    }
+    void read(std::span<tst::cuda::algorithm::Survivor> recs) override {inner_->read(recs);}
+    tst::cuda::Gen2dResult validate() { return inner_->validate_gen2d(last_keys_); }
+private:
+    std::unique_ptr<Executor> inner_;
+    tst::c29s::Keys last_keys_{};
+    bool first_gen_=true;
+};
 std::uint64_t number(std::string_view text) {
     std::uint64_t result = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data()+text.size(), result);
@@ -22,7 +50,7 @@ void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--v2] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
+                 "  [--v2] [--gen2d] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
@@ -36,12 +64,13 @@ int main(int argc, char** argv) {
     using namespace tst;
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
-        bool v2 = false;
+        bool v2 = false, gen2d = false;
         bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false, endpoint_locality = false, fused_rebucket = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
             if (name == "--v2") { if(v2) throw std::invalid_argument("duplicate flag"); v2=true; continue; }
+            if (name == "--gen2d") { if(gen2d) throw std::invalid_argument("duplicate flag"); gen2d=true; continue; }
             if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof" || name == "--bucketed" || name == "--endpoint-locality" || name == "--fused-rebucket") {
                 bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : name == "--bucketed" ? bucketed : name == "--endpoint-locality" ? endpoint_locality : name == "--fused-rebucket" ? fused_rebucket : stop_after_proof;
                 if (flag) throw std::invalid_argument("duplicate flag"); flag = true; continue;
@@ -69,6 +98,7 @@ int main(int argc, char** argv) {
         const auto graphs=small("--graphs",1,128);
         if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
             throw std::invalid_argument("invalid graph count or nonce range");
+        if (gen2d && !v2) throw std::invalid_argument("--gen2d requires --v2");
         cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket;
         if (bucketed && (endpoint_locality || fused_rebucket)) throw std::invalid_argument("select one experimental bucket layout");
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
@@ -95,7 +125,15 @@ int main(int argc, char** argv) {
         });
         using Clock=std::chrono::steady_clock;
         const auto batch_begin=Clock::now();
-        cuda::CudaSolver gpu(options);
+        Gen2dCapture* gen2d_capture=nullptr;
+        cuda::CudaSolver gpu = gen2d
+            ? cuda::CudaSolver(options,cuda::native_driver(),[&](const cuda::Workspace& w,const cuda::MemoryPlan& p,auto c){
+                  auto inner=cuda::v2_executor(w,p,std::move(c));
+                  auto wrap=std::make_unique<Gen2dCapture>(std::move(inner));
+                  gen2d_capture=wrap.get();
+                  return wrap;
+              })
+            : cuda::CudaSolver(options);
         unsigned completed=0,processed=0,candidates=0,steady_completed=0;
         double cold=0,steady=0,steady_trim=0;
         int exit_code=0;
@@ -149,6 +187,30 @@ int main(int argc, char** argv) {
             }
             std::cout << "]}\n";
             std::cout.flush();
+            // Run 2D generation benchmark on the first graph (after V2 solve).
+            if(gen2d && gen2d_capture && index==0) {
+                const auto gr=gen2d_capture->validate();
+                std::cout << std::setprecision(12)
+                    << "{\"gen2d_validate\":true,\"synthetic\":true,\"hardware_verified\":false"
+                    << ",\"edge_bits\":" << bits
+                    << ",\"supported\":" << (gr.supported ? "true" : "false")
+                    << ",\"gen2d_buckets_2d\":" << gr.buckets_2d
+                    << ",\"gen2d_cap_2d\":" << gr.cap_2d
+                    << ",\"gen2d_vram_bytes\":" << gr.vram_bytes
+                    << ",\"gen2d_total_edges\":" << gr.gen2d_total_edges
+                    << ",\"v2_total_edges\":" << gr.v2_total_edges
+                    << ",\"counts_match\":" << (gr.counts_match ? "true" : "false")
+                    << ",\"gen2d_xor_hash\":\"" << std::hex << gr.gen2d_xor_hash << "\""
+                    << ",\"v2_xor_hash\":\"" << gr.v2_xor_hash << "\""
+                    << std::dec
+                    << ",\"hashes_match\":" << (gr.hashes_match ? "true" : "false")
+                    << ",\"gen2d_seconds\":" << gr.gen2d_seconds
+                    << ",\"v2_gen_seconds\":" << gr.v2_gen_seconds
+                    << ",\"gen2d_speedup_ratio\":"
+                    << (gr.v2_gen_seconds>0 ? gr.v2_gen_seconds/gr.gen2d_seconds : 0)
+                    << "}\n";
+                std::cout.flush();
+            }
             if (result.status!=solver::Status::complete) { exit_code=3; break; }
             if (stop_after_proof && !result.candidates.empty()) break;
         }

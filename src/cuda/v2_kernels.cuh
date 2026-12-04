@@ -126,4 +126,89 @@ __global__ void tst_v2_recover(unsigned long long k0,unsigned long long k1,
         }
     }
 }
+} // extern "C"
+
+// Two-dimensional bucket generation constants.
+// 64 U-buckets × 64 V-buckets = 4096 total 2D buckets.
+// Magazine depth ≤ 32 so warp-0 can flush each magazine in one pass.
+static constexpr unsigned GEN2D_U_BKTS = 64u;
+static constexpr unsigned GEN2D_V_BKTS = 64u;
+static constexpr unsigned GEN2D_MAG    = 24u;
+
+extern "C" {
+// Sweep all nonces for one U-bucket (u_target), staging matching edges by
+// V-subbucket in shared-memory magazines before a coalesced global flush.
+// Output: flat dst[bucket_2d * cap_2d + slot] where bucket_2d = u_target * GEN2D_V_BKTS + vb.
+__global__ void tst_v2_gen2d_sweep(
+    unsigned long long k0,unsigned long long k1,
+    unsigned long long k2,unsigned long long k3,
+    unsigned mask,unsigned edge_count,
+    Edge* dst,unsigned* counts,unsigned cap_2d,
+    unsigned u_local_bits,unsigned v_local_bits,
+    unsigned u_target,unsigned* error)
+{
+    __shared__ Edge mags[GEN2D_V_BKTS][GEN2D_MAG];
+    __shared__ unsigned mag_n[GEN2D_V_BKTS];
+    unsigned t=threadIdx.x;
+    for(unsigned vb=t;vb<GEN2D_V_BKTS;vb+=blockDim.x) mag_n[vb]=0;
+    __syncthreads();
+
+    unsigned nblock=blockIdx.x*blockDim.x+t;
+    if(nblock<edge_count/64) {
+        unsigned first=64*nblock;
+        unsigned last_u,last_v;
+        {Keys st={{k0,k1,k2,k3}};unsigned long long raw=0;
+         for(unsigned j=0;j<64;++j) raw=advance(st,(unsigned long long)first+j);
+         last_u=(unsigned)raw;last_v=(unsigned)(raw>>32);}
+        {Keys st={{k0,k1,k2,k3}};
+         for(unsigned j=0;j<64;++j) {
+             unsigned long long raw=advance(st,(unsigned long long)first+j);
+             unsigned u=(unsigned)raw,v=(unsigned)(raw>>32);
+             if(j<63){u^=last_u;v^=last_v;}
+             u&=mask;v&=mask;
+             if((u>>u_local_bits)==u_target) {
+                 unsigned vb=v>>v_local_bits;
+                 unsigned slot=atomicAdd(mag_n+vb,1u);
+                 if(slot<GEN2D_MAG) {
+                     mags[vb][slot]={u,v};
+                 } else {
+                     // Magazine overflow: direct global write
+                     unsigned b2d=u_target*GEN2D_V_BKTS+vb;
+                     unsigned gs=atomicAdd(counts+b2d,1u);
+                     if(gs<cap_2d) dst[(unsigned long long)b2d*cap_2d+gs]={u,v};
+                     else atomicExch(error,1u);
+                 }
+             }
+         }}
+    }
+    __syncthreads();
+
+    // Warp 0 flushes each magazine to global memory in GEN2D_MAG-entry bursts.
+    if(t<32) {
+        for(unsigned vb=0;vb<GEN2D_V_BKTS;++vb) {
+            unsigned n=mag_n[vb]<GEN2D_MAG ? mag_n[vb] : GEN2D_MAG;
+            if(!n) continue;
+            unsigned b2d=u_target*GEN2D_V_BKTS+vb;
+            unsigned base=0;
+            if(!t) base=atomicAdd(counts+b2d,n);
+            base=__shfl_sync(0xffffffffu,base,0);
+            if(t<n) {
+                unsigned gs=base+t;
+                if(gs<cap_2d) dst[(unsigned long long)b2d*cap_2d+gs]=mags[vb][t];
+                else atomicExch(error,1u);
+            }
+        }
+    }
 }
+
+// XOR-hash of all bucket-resident edges; launched with one block per bucket.
+// Order-independent set fingerprint; accum must be pre-cleared to zero.
+__global__ void tst_v2_xor_hash(const Edge* src,const unsigned* counts,
+    unsigned cap,unsigned long long* accum)
+{
+    unsigned b=blockIdx.x;
+    unsigned n=counts[b];if(n>cap) n=cap;
+    for(unsigned j=threadIdx.x;j<n;j+=blockDim.x)
+        atomicXor(accum,v2_key(src[(unsigned long long)b*cap+j]));
+}
+} // extern "C"

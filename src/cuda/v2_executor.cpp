@@ -30,6 +30,8 @@ public:
             checked(cuModuleGetFunction(&trim_,module_,"tst_v2_trim"),"V2 trim");
             checked(cuModuleGetFunction(&hash_,module_,"tst_v2_hash"),"V2 hash");
             checked(cuModuleGetFunction(&recover_,module_,"tst_v2_recover"),"V2 recover");
+            checked(cuModuleGetFunction(&gen2d_sweep_,module_,"tst_v2_gen2d_sweep"),"V2 gen2d sweep");
+            checked(cuModuleGetFunction(&gen2d_xhash_,module_,"tst_v2_xor_hash"),"V2 xor hash");
             checked(cuStreamCreate(&stream_,CU_STREAM_NON_BLOCKING),"V2 stream");
         } catch(...) { close();throw; }
         hash_table_=w_.degrees;
@@ -122,6 +124,82 @@ public:
         if(records.size()>p_.survivor_capacity) throw Error(ErrorCode::invalid_request,"V2 survivor copy bound");
         check_status();copy(records.data(),w_.survivors,records.size_bytes());
     }
+    // Run V2.2 1D generation and 2D sweep generation on the same keys; compare
+    // XOR-hash fingerprints and total edge counts.  Uses w_.edges as the output
+    // buffer for both passes (sequential, not simultaneous).
+    // counts_b_ layout during gen2d: [0..buckets_2d*4) counts, [buckets_2d*4..+8) xor_accum.
+    Gen2dResult validate_gen2d(const c29s::Keys& keys) override {
+        // Phase 2F.1: two-dimensional 64×64 layout. Requires ≥4096 edges.
+        static constexpr unsigned U_BKTS = 64u, V_BKTS = 64u, BKTS2D = U_BKTS * V_BKTS;
+        // shared mem = GEN2D_V_BKTS * GEN2D_MAG * 8 (Edges) + GEN2D_V_BKTS * 4 (counts)
+        static constexpr unsigned SHMEM = 64u * 24u * 8u + 64u * 4u; // 12544 bytes
+        if(p_.edges < BKTS2D) return {};
+        const unsigned edge_bits = static_cast<unsigned>(__builtin_ctz(p_.edges));
+        if(edge_bits < 6) return {};
+        const unsigned u_local_bits = edge_bits - 6; // u_bucket = u >> u_local_bits
+        const unsigned v_local_bits = edge_bits - 6;
+        const unsigned cap_2d = p_.edges / BKTS2D + p_.edges / BKTS2D / 8;
+        if(static_cast<unsigned long long>(BKTS2D) * cap_2d * 8 > p_.edge_bytes) return {};
+        // counts_b_ region: BKTS2D unsigned counts + 1 ull xor accumulator
+        if(4ULL * BKTS2D + 8 > 4ULL * p_.buckets) return {}; // counts_b_ safety
+        Address counts_2d = counts_b_;
+        Address xor_accum = counts_b_ + 4ULL * BKTS2D;
+        Gen2dResult r; r.supported = true; r.buckets_2d = BKTS2D; r.cap_2d = cap_2d;
+        r.vram_bytes = static_cast<unsigned long long>(BKTS2D) * cap_2d * 8;
+        unsigned mask = p_.edges - 1;
+        const unsigned blocks_per_sweep = p_.edges / 64 / 256;
+        // ---- Pass 1: 2D generation ----
+        checked(cuMemsetD32Async(counts_2d,0,BKTS2D+2,stream_),"gen2d clear 2d counts+accum");
+        checked(cuMemsetD32Async(error_,0,1,stream_),"gen2d clear error");
+        sync();
+        auto t0 = std::chrono::steady_clock::now();
+        for(unsigned ub=0;ub<U_BKTS;++ub) {
+            void* args[]={&keys[0],&keys[1],&keys[2],&keys[3],
+                          &mask,&p_.edges,&w_.edges,&counts_2d,&cap_2d,
+                          &u_local_bits,&v_local_bits,&ub,&error_};
+            checked(cuLaunchKernel(gen2d_sweep_,blocks_per_sweep,1,1,256,1,1,
+                                   SHMEM,stream_,args,nullptr),"gen2d sweep");
+            if(++pending_==32) sync();
+        }
+        // XOR-hash 2D output (256 threads per bucket-block)
+        void* hargs[]={&w_.edges,&counts_2d,&cap_2d,&xor_accum};
+        launch(gen2d_xhash_,BKTS2D,hargs);
+        sync(); r.gen2d_seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-t0).count();
+        // Read back 2D counts and hash
+        {unsigned error=0;copy(&error,error_,4);
+         if(error) throw Error(ErrorCode::driver,"gen2d overflow; graph discarded");}
+        std::vector<unsigned> cnt2d(BKTS2D);
+        copy(cnt2d.data(),counts_2d,4ULL*BKTS2D);
+        for(auto c:cnt2d) r.gen2d_total_edges+=c;
+        copy(&r.gen2d_xor_hash,xor_accum,8);
+        // ---- Pass 2: V2.2 1D generation ----
+        // w_.edges need not be cleared; V2.2 gen only reads slots it wrote via atomicAdd-ordered cursors.
+        checked(cuMemsetD32Async(counts_a_,0,p_.buckets,stream_),"gen2d clear 1d counts");
+        checked(cuMemsetD32Async(xor_accum,0,2,stream_),"gen2d clear xor accum v2");
+        checked(cuMemsetD32Async(error_,0,1,stream_),"gen2d clear error v2");
+        sync();
+        t0 = std::chrono::steady_clock::now();
+        {unsigned begin=0,count=p_.edges;
+         void* args[]={&keys[0],&keys[1],&keys[2],&keys[3],
+                       &mask,&begin,&count,
+                       &w_.edges,&counts_a_,&p_.capacity_a,&p_.local_bits,&error_};
+         launch(generate_,(count/64+255)/256,args);}
+        // XOR-hash V2.2 1D output
+        void* hargs2[]={&w_.edges,&counts_a_,&p_.capacity_a,&xor_accum};
+        launch(gen2d_xhash_,p_.buckets,hargs2);
+        sync(); r.v2_gen_seconds = std::chrono::duration<double>(
+            std::chrono::steady_clock::now()-t0).count();
+        {unsigned error=0;copy(&error,error_,4);
+         if(error) throw Error(ErrorCode::driver,"gen2d V2.2 pass overflow; graph discarded");}
+        std::vector<unsigned> cnt1d(p_.buckets);
+        copy(cnt1d.data(),counts_a_,4ULL*p_.buckets);
+        for(auto c:cnt1d) r.v2_total_edges+=c;
+        copy(&r.v2_xor_hash,xor_accum,8);
+        r.hashes_match = r.gen2d_xor_hash == r.v2_xor_hash;
+        r.counts_match = r.gen2d_total_edges == r.v2_total_edges;
+        return r;
+    }
 private:
     void range(unsigned b,unsigned n) const {
         if(!n || b>p_.edges || n>p_.edges-b || b%64 || n%64)
@@ -157,7 +235,7 @@ private:
     }
     Workspace w_;MemoryPlan p_;std::shared_ptr<CleanupStatus> cleanup_;
     CUmodule module_=nullptr;CUstream stream_=nullptr;
-    CUfunction generate_{},trim_{},hash_{},recover_{};
+    CUfunction generate_{},trim_{},hash_{},recover_{},gen2d_sweep_{},gen2d_xhash_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;

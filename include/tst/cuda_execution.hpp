@@ -38,6 +38,14 @@ struct ExecutionTimings {
     double transfer_seconds = 0, synchronization_seconds = 0;
     std::uint64_t transfers = 0, synchronizations = 0;
 };
+struct Gen2dResult {
+    double gen2d_seconds = 0, v2_gen_seconds = 0;
+    unsigned long long gen2d_xor_hash = 0, v2_xor_hash = 0;
+    std::uint32_t gen2d_total_edges = 0, v2_total_edges = 0;
+    std::uint32_t buckets_2d = 0, cap_2d = 0;
+    std::uint64_t vram_bytes = 0;
+    bool hashes_match = false, counts_match = false, supported = false;
+};
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -54,6 +62,7 @@ public:
     virtual std::uint64_t compaction_work(std::uint32_t) const { return 0; }
     virtual void trim_round_done(std::uint32_t, std::uint32_t, std::stop_token) {}
     virtual void read(std::span<algorithm::Survivor>) = 0;
+    virtual Gen2dResult validate_gen2d(const c29s::Keys&) { return {}; }
 };
 using ExecutorFactory = std::function<std::unique_ptr<Executor>(
     const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>;
