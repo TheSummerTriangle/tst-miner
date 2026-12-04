@@ -1,17 +1,21 @@
-# Codex state — Phase 2B.2 complete
+# Codex state — Phase 2B.3 complete
 
-- Worktree TST-Miner-cuda-compaction; branch phase2b/cuda-compaction; previous
-  code commit/base 0a0a372; completion commit is HEAD (git log). No merge.
-- Active ID compaction on SM 8.6 reuses degree/alive buffers, preserves IDs,
-  fuses list emission into filters and bounds all allocations/launches. Control
-  TST_CUDA_NO_COMPACTION retained. Default 1/16 threshold; 1/8 evaluated.
-- Native Release build, 1228 host assertions, 17 native differential/resource/
-  cancellation assertions on both paths; all four focused sanitizers pass.
-- Population matches all 64 rounds. Three alternating pairs: median trimming
-  2.5745834 → 1.0611729 s (2.426×), full graph 3.1127171 → 1.5973083 s;
-  throughput 0.3212627 → 0.6260532 G/s. Sampled peak 6856 MiB both paths.
-- Initial compaction hook median 12.7705 ms; fused filter overhead not isolated.
-- Receipt docs/CUDA-COMPACTION.md; raw private logs outside Git. Prior receipts
-  retained. Mainnet fixture/consensus/stability/release gates open.
-- No live mining, settings/driver changes, daemon restart, Vega modification,
-  merge or follow-up optimization. Next: commit/push and stop.
+- Worktree TST-Miner-cuda-locality; branch phase2b/cuda-locality; accepted base /
+  previous code commit a05bd02. Completion code/state commit identified by git log
+  on this branch; committed together. No merge.
+- Dominant early dense phase: degree count (472.725 ms instrumented sum across
+  eight partition passes, versus 221.556 ms filter). Global two-bit locality
+  candidate regresses all three alternating pairs; opt-in TST_CUDA_LOCALITY_BITS.
+  Exact-degree control, batching and active compaction remain default.
+- Median control/candidate: trim 1.0066736 / 1.0544329 s; graph 1.5418413 /
+  1.5708019 s; throughput 0.6485752 / 0.6366175 G/s; sampled VRAM 6856 MiB both.
+- Native Release build; 1228 host/emulated assertions, 209 native assertions on
+  each path (exact per-partition survivor differential, CPU proofs, cancellation).
+  Candidate all four focused sanitizers pass. Final selector-only rebuild and
+  native checks pass both paths. Receipt docs/CUDA-LOCALITY.md; private raw logs
+  outside Git. No additional allocation or second optimization.
+- Next measured bottleneck remains scattered early dense degree counting.
+  Mainnet fixture, full-size positive recovery and other acceptance gates open.
+- Atlas offline. No live mining, settings/system changes, daemon restart, Vega
+  modification or merge. No cross-agent dependencies/blockers. Next action:
+  commit/push this focused pass and stop; no further development authorized.

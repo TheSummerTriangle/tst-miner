@@ -33,6 +33,8 @@ public:
             checked(cuModuleLoadData(&module_, tst_cuda_ptx), "cuModuleLoadData (PTX JIT)");
             checked(cuModuleGetFunction(&generate_, module_, "tst_generate"), "tst_generate");
             checked(cuModuleGetFunction(&count_, module_, "tst_count"), "tst_count");
+            checked(cuModuleGetFunction(&count_bits_, module_, "tst_count_bits"), "tst_count_bits");
+            checked(cuModuleGetFunction(&filter_bits_, module_, "tst_filter_bits"), "tst_filter_bits");
             checked(cuModuleGetFunction(&filter_, module_, "tst_filter"), "tst_filter");
             checked(cuModuleGetFunction(&compact_, module_, "tst_compact"), "tst_compact");
             checked(cuModuleGetFunction(&pack_, module_, "tst_active_pack"), "active pack");
@@ -40,14 +42,17 @@ public:
             checked(cuModuleGetFunction(&active_count_fn_, module_, "tst_active_count"), "active count");
             checked(cuModuleGetFunction(&active_filter_, module_, "tst_active_filter"), "active filter");
             checked(cuModuleGetFunction(&active_recover_, module_, "tst_active_recover"), "active recover");
+            // Measured regression: experimental two-bit path is opt-in only.
+            locality_enabled_ = major == 8 && minor == 6 && std::getenv("TST_CUDA_LOCALITY_BITS");
             compaction_enabled_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_NO_COMPACTION");
             threshold_shift_ = std::getenv("TST_CUDA_COMPACT_EARLY") ? 3 : 4;
             checked(cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING), "cuStreamCreate");
             // Opt-in legacy path for differential measurements; other devices unchanged.
             batch_limit_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_LEGACY_TRIM") ? 32 : 1;
             profile_ = std::getenv("TST_CUDA_PROFILE") != nullptr;
+            locality_profile_ = std::getenv("TST_CUDA_LOCALITY_PROFILE") && !profile_;
             if (profile_) batch_limit_ = 1; // sample baseline without queued work
-            if (profile_) {
+            if (profile_ || locality_profile_) {
                 checked(cuEventCreate(&start_, CU_EVENT_DEFAULT), "profile start");
                 checked(cuEventCreate(&end_, CU_EVENT_DEFAULT), "profile end");
             }
@@ -64,30 +69,39 @@ public:
     }
     void clear_degrees(std::uint32_t begin, std::uint32_t count) override {
         range(begin, count);
-        if (active_) { active_op(active_clear_, side_, begin, count); return; }
+        locality_begin(begin);
+        if (active_) { active_op(active_clear_, side_, begin, count); locality_end(0,begin,count); return; }
         profile_begin(0);
-        checked(cuMemsetD32Async(w_.degrees+4ULL*begin, 0, count, stream_), "cuMemsetD32Async degrees");
+        // Solver chunks are 64-aligned, so bitmap words are disjoint across clears.
+        if (locality_enabled_ && (begin%16 || count%16))
+            throw Error(ErrorCode::invalid_request,"Unaligned CUDA bitmap clear");
+        auto offset = locality_enabled_ ? begin/16 : begin;
+        auto words = locality_enabled_ ? count/16 : count;
+        checked(cuMemsetD32Async(w_.degrees+4ULL*offset, 0, words, stream_), "cuMemsetD32Async degrees");
         if (!sampling_) trim_submitted();
-        profile_end(0);
+        profile_end(0); locality_end(0,begin,count);
     }
     void count_degrees(unsigned side, std::uint32_t begin, std::uint32_t count) override {
         range(begin, count); partition(side);
-        if (active_) { active_op(active_count_fn_, side, begin, count); return; }
+        locality_begin(begin);
+        if (active_) { active_op(active_count_fn_, side, begin, count); locality_end(1,begin,count); return; }
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &side, &begin, &count};
-        profile_begin(1); launch(count_, count, args, true); profile_end(1);
+        profile_begin(1); launch(locality_enabled_ ? count_bits_ : count_, count, args, true); profile_end(1); locality_end(1,begin,count);
     }
     void filter(unsigned side, std::uint32_t begin, std::uint32_t count) override {
         range(begin, count); partition(side);
+        locality_begin(begin);
         side_ = side ^ 1; // next clear pass's partition
         if (active_) {
             filtering_ = true;
-            if (begin >= active_count_) return;
+            if (begin >= active_count_) { locality_end(2,begin,count); return; }
+            auto original_count = count;
             count = std::min(count, active_count_-begin);
             void* args[] = {&w_.edges, &ids_, &w_.degrees, &output_, &w_.counter, &side, &begin, &count};
-            launch(active_filter_, count, args, true); return;
+            launch(active_filter_, count, args, true); locality_end(2,begin,original_count); return;
         }
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &w_.counter, &side, &begin, &count};
-        profile_begin(2); launch(filter_, count, args, true); profile_end(2);
+        profile_begin(2); launch(locality_enabled_ ? filter_bits_ : filter_, count, args, true); profile_end(2); locality_end(2,begin,count);
     }
     void reset_counter() override {
         checked(cuMemsetD32Async(w_.counter, 0, 1, stream_), "cuMemsetD32Async counter"); sync();
@@ -149,6 +163,16 @@ private:
         void* args[]={&w_.edges,&ids_,&w_.degrees,&side,&begin,&count};
         launch(function,count,args,true);
     }
+    void locality_begin(unsigned begin) {
+        if (locality_profile_ && !begin) checked(cuEventRecord(start_,stream_),"phase start");
+    }
+    void locality_end(unsigned kind, unsigned begin, unsigned count) {
+        if (!locality_profile_ || begin+count != plan_.edges) return;
+        checked(cuEventRecord(end_,stream_),"phase end");
+        checked(cuEventSynchronize(end_),"phase wait"); pending_=0;
+        float ms=0; checked(cuEventElapsedTime(&ms,start_,end_),"phase elapsed");
+        std::cerr << "CUDA_LOCALITY " << (active_ ? "active" : "dense") << " kind=" << kind << " ms=" << ms << '\n';
+    }
     void profile_begin(unsigned kind) {
         sampling_ = profile_ && (calls_[kind]++ % 512 == 0);
         if (sampling_) checked(cuEventRecord(start_, stream_), "profile record start");
@@ -198,12 +222,12 @@ private:
         if (stream_) { record(cuStreamDestroy(stream_)); stream_ = nullptr; }
         if (module_) { record(cuModuleUnload(module_)); module_ = nullptr; }
     }
-    bool compaction_enabled_ = false, active_ = false, filtering_ = false;
+    bool locality_enabled_ = false, compaction_enabled_ = false, active_ = false, filtering_ = false;
     unsigned threshold_shift_=4, active_count_=0, side_=0;
     Address ids_=0, output_=0;
     CUfunction pack_{}, active_clear_{}, active_count_fn_{}, active_filter_{}, active_recover_{};
     unsigned batch_limit_ = 1, pending_ = 0;
-    bool profile_ = false, sampling_ = false;
+    bool profile_ = false, sampling_ = false, locality_profile_ = false;
     CUevent start_ = nullptr, end_ = nullptr;
     std::array<unsigned,3> calls_{}, samples_{};
     std::array<double,3> milliseconds_{};
@@ -212,7 +236,7 @@ private:
     std::shared_ptr<CleanupStatus> cleanup_;
     CUmodule module_ = nullptr;
     CUstream stream_ = nullptr;
-    CUfunction generate_{}, count_{}, filter_{}, compact_{};
+    CUfunction generate_{}, count_{}, filter_{}, compact_{}, count_bits_{}, filter_bits_{};
 };
 }
 bool kernels_built() noexcept { return true; }

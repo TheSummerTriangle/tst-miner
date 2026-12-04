@@ -245,6 +245,65 @@ private:
     unsigned stage_;
     bool& packed_;
 };
+// Inspect exact survivor IDs/endpoints after every native partition, before
+// CPU cycle recovery can hide a classification error on an acyclic component.
+class DifferentialNative final : public Executor {
+public:
+    DifferentialNative(std::unique_ptr<Executor> inner, const MemoryPlan& plan)
+        : inner_(std::move(inner)), edges_(plan.edges), alive_(plan.edges,1) {
+        if (plan.edges > 4096 || plan.survivor_capacity < plan.edges)
+            throw std::runtime_error("differential test requires bounded complete survivor storage");
+    }
+    void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
+        inner_->generate(k,b,n);
+        for (auto i=b;i<b+n;i+=64)
+            algorithm::generate_block({{k[0],k[1],k[2],k[3]}},i,static_cast<unsigned>(edges_.size()-1),edges_.data()+i);
+    }
+    void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); }
+    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override {
+        inner_->filter(s,b,n); side_=s; filtering_=true;
+    }
+    void reset_counter() override { inner_->reset_counter(); }
+    std::uint32_t counter() override {
+        const auto result=inner_->counter();
+        if (!filtering_) return result;
+        filtering_=false;
+        std::vector<unsigned> degree(edges_.size());
+        for (unsigned id=0;id<edges_.size();++id)
+            if (alive_[id]) ++degree[algorithm::endpoint(edges_[id],side_)];
+        unsigned removed=0;
+        for (unsigned id=0;id<edges_.size();++id)
+            if (alive_[id] && degree[algorithm::endpoint(edges_[id],side_)]<2) { alive_[id]=0; ++removed; }
+        inner_->reset_counter();
+        inner_->compact(0,static_cast<unsigned>(edges_.size()));
+        const auto count=inner_->counter();
+        check(result==removed && count==std::count(alive_.begin(),alive_.end(),1),"native partition population differs from exact CPU peeling");
+        std::vector<algorithm::Survivor> records(count);
+        if (count) inner_->read(records);
+        std::sort(records.begin(),records.end(),[](auto a,auto b) { return a.id<b.id; });
+        unsigned slot=0;
+        bool same=true;
+        for (unsigned id=0;id<edges_.size();++id) if (alive_[id]) {
+            const auto r=records[slot++];
+            same &= r.id==id && r.u==edges_[id].u && r.v==edges_[id].v;
+        }
+        check(same,"native partition changed exact survivor IDs/endpoints");
+        return result;
+    }
+    void compact(std::uint32_t b,std::uint32_t n) override { inner_->compact(b,n); }
+    std::uint64_t compaction_work(std::uint32_t live) const override { return inner_->compaction_work(live); }
+    void trim_round_done(std::uint32_t live,std::uint32_t chunk,std::stop_token stop) override {
+        inner_->trim_round_done(live,chunk,stop);
+    }
+    void read(std::span<algorithm::Survivor> output) override { inner_->read(output); }
+private:
+    std::unique_ptr<Executor> inner_;
+    std::vector<algorithm::Edge> edges_;
+    std::vector<std::uint8_t> alive_;
+    unsigned side_=0;
+    bool filtering_=false;
+};
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
     if (!kernels_built()) throw Error(ErrorCode::not_built, "Native CUDA test requires a toolkit build");
@@ -255,7 +314,9 @@ void native_reduced(int ordinal) {
         if (!token.stop_requested()) stop.request_stop();
     });
     SolverOptions options; options.ordinal = ordinal; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
-    CudaSolver gpu(options);
+    CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+        return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
+    });
     for (unsigned seed : {0u, 1u}) for (auto bits : {10u, 12u}) {
         auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;

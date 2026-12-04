@@ -60,14 +60,15 @@
 
 ## Current checkpoint
 
-Phase 2B.2 complete on phase2b/cuda-compaction, worktree
-TST-Miner-cuda-compaction, based on accepted 0a0a372. SM 8.6 active-ID compaction
-reuses existing buffers; selectable dense batched control retained. Default
-switch below 1/16 population; 1/8 evaluated but not selected. See
-docs/CUDA-COMPACTION.md for complete measurement boundaries and receipts.
-Median of three alternating pairs: trim 2.5746 → 1.0612 s, full graph 3.1127 →
-1.5973 s, throughput 0.3213 → 0.6261 G/s. Sampled VRAM 6856 MiB both paths;
-no extra allocation. Native/CPU differential, cancellation and four sanitizers
-pass. Prior receipts retained; mainnet fixture/consensus/stability/release gates
-remain open. No live mining, settings changes, daemon restart, Vega modification
-or merge. Commit/push this pass then stop; no further optimization authorized.
+Phase 2B.3 complete on phase2b/cuda-locality, worktree TST-Miner-cuda-locality,
+based on accepted a05bd02. Dense degree counting is the measured dominant early
+phase. One global two-bit locality candidate implemented, validated and rejected
+as default: median trim 1.0066736 -> 1.0544329 s; full graph 1.5418413 ->
+1.5708019 s; throughput 0.6485752 -> 0.6366175 G/s; sampled VRAM 6856 MiB both.
+Exact-degree control, batching and compaction remain default; candidate opt-in
+TST_CUDA_LOCALITY_BITS=1 on SM 8.6. See docs/CUDA-LOCALITY.md.
+1228 host/emulated and 209 native assertions pass on both paths; exact partition
+survivor differentials, cancellation and four focused sanitizers pass. Prior
+receipts retained. Mainnet fixture/full-size positive recovery/consensus/stability/
+release gates remain open. Atlas offline; no mining, merge, restart, system or
+Vega changes. Commit/push and stop; no further optimization authorized.

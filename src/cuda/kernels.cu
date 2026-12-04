@@ -2,7 +2,7 @@
 // Copyright (c) 2026 TST Miner contributors
 // Leaf-peeling adaptation of Tromp's Cuckaroo mean solver, copyright (c)
 // 2018-2020 Jiri Vadura (photon) and John Tromp. GPL-2.0-or-later option;
-// see third_party/README.md. Dense exact counters replace bounded buckets.
+// see third_party/README.md. Dense counters replace bounded buckets; optional two-bit leaf classification.
 #include <cuda_runtime.h> // device builtins only; PTX build does not link cudart
 #include "tst/detail/cuda_algorithm.hpp"
 using namespace tst::cuda::algorithm;
@@ -62,6 +62,31 @@ __global__ void tst_count(const Edge* edges, const std::uint8_t* alive, unsigned
     const unsigned local = blockIdx.x * blockDim.x + threadIdx.x;
     if (local < count && alive[begin + local])
         atomicAdd(degrees + endpoint(edges[begin + local], side), 1u);
+}
+// Two bits per node: seen once and seen at least twice. Atomic OR preserves
+// neighboring nodes and cannot overflow. Only degree >= 2 is needed for peeling.
+// Both bit planes are interleaved in one word for 16 adjacent node IDs.
+__global__ void tst_count_bits(const Edge* edges, const std::uint8_t* alive, unsigned* degrees,
+    unsigned side, unsigned begin, unsigned count) {
+    const unsigned local = blockIdx.x * blockDim.x + threadIdx.x;
+    if (local < count && alive[begin + local]) {
+        const unsigned node = endpoint(edges[begin + local], side);
+        const unsigned bit = 1u << (2*(node & 15));
+        if (atomicOr(degrees + (node >> 4), bit) & bit)
+            atomicOr(degrees + (node >> 4), bit << 1);
+    }
+}
+__global__ void tst_filter_bits(const Edge* edges, std::uint8_t* alive, const unsigned* degrees,
+    unsigned* removed, unsigned side, unsigned begin, unsigned count) {
+    const unsigned local = blockIdx.x * blockDim.x + threadIdx.x;
+    if (local >= count) return;
+    const unsigned edge = begin + local;
+    if (alive[edge]) {
+        const unsigned node = endpoint(edges[edge], side);
+        if (!(degrees[node >> 4] & (2u << (2*(node & 15))))) {
+            alive[edge] = 0; atomicAdd(removed, 1u);
+        }
+    }
 }
 __global__ void tst_filter(const Edge* edges, std::uint8_t* alive, const unsigned* degrees,
     unsigned* removed, unsigned side, unsigned begin, unsigned count) {

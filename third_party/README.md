@@ -119,3 +119,8 @@ from the SDK for upstream portable_endian.h. This original test-only shim is
 GPL-3.0-or-later, rejects other platforms, and changes no hashing/cycle logic.
 Both untouched 29-bit oracle and deliberately reduced oracle targets use it.
 Native reduced proofs and CPU reference sets agree; mainnet fixture gate stays open.
+
+Phase 2B.3: `src/cuda/kernels.cu` adds original global two-bit degree classification
+inspired by the admitted Tromp counting technique, under the same selected GPL
+alternative and retained attribution. No new source import or license grant is
+required; the regressing experiment is opt-in. See `docs/CUDA-LOCALITY.md`.

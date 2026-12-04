@@ -271,3 +271,11 @@ Its file-specific FAIR MINING mapping is still not cleared; none is imported.
 Proven upstream algorithm structure does not validate this adaptation's GPU code.
 Native CUDA compilation and reduced offline differential checks are the next gate;
 the separate mainnet fixture gate remains open. See [CUDA.md](CUDA.md).
+
+## Phase 2B.3 locality experiment
+
+`src/cuda/kernels.cu` also implements original two-bit seen-once/seen-twice global
+classification, inspired by the already admitted Tromp two-bit counting technique.
+No bucket/shared-memory implementation or new upstream source is copied. Existing
+GPL-2.0-or-later election and notices apply. The measured regression is opt-in
+only; see [CUDA-LOCALITY.md](CUDA-LOCALITY.md).
