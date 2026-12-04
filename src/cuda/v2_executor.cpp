@@ -43,7 +43,7 @@ public:
         sync();timings_={};
         src_=w_.edges;dst_=w_.alive;in_counts_=counts_a_;out_counts_=counts_b_;
         in_cap_=p_.capacity_a;out_cap_=p_.capacity_b;side_=0;live_=p_.edges;
-        filtering_=recovering_=short_recovery_=false;
+        filtering_=recovering_=short_recovery_=deferred_trim_=false;
         checked(cuMemsetD32Async(counts_a_,0,2ULL*p_.buckets+1,stream_),"V2 reset counts/status");
     }
     void generate(const c29s::Keys& keys,unsigned begin,unsigned count) override {
@@ -56,31 +56,57 @@ public:
     // separate histogram, prefix scan, original-ID gather or alive map is needed.
     void clear_degrees(unsigned b,unsigned n) override {range(b,n);}
     void count_degrees(unsigned s,unsigned b,unsigned n) override {range(b,n);partition(s);}
+    // Accumulate the full trim range across all chunks; issue one batched launch in counter().
+    // The out_counts_ clear is issued eagerly so it precedes the deferred trim on the stream.
     void filter(unsigned s,unsigned begin,unsigned count) override {
         range(begin,count);partition(s);
-        if(!begin) checked(cuMemsetD32Async(out_counts_,0,p_.buckets,stream_),"V2 clear destination counts");
-        filtering_=true;
+        if(!begin) {
+            checked(cuMemsetD32Async(out_counts_,0,p_.buckets,stream_),"V2 clear destination counts");
+            filtering_=true;deferred_trim_=false;
+        }
         unsigned width=1u<<p_.local_bits;
         unsigned first=(begin+width-1)/width,end=(begin+count+width-1)/width;
         if(first==end) return;
-        void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,&p_.local_bits,
-                      &s,&first,&error_,&w_.counter};
-        launch(trim_,end-first,args);
+        deferred_trim_=true; // at least one non-empty range accumulated
     }
     void reset_counter() override {
-        check_status();filtering_=recovering_=short_recovery_=false;
+        check_status();filtering_=recovering_=short_recovery_=deferred_trim_=false;
         checked(cuMemsetD32Async(w_.counter,0,1,stream_),"V2 reset counter");
     }
     unsigned counter() override {
+        // Issue deferred trim: all buckets in one launch, avoiding empty late-bucket overhead.
+        if(filtering_ && deferred_trim_) {
+            unsigned zero=0;
+            void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                          &p_.local_bits,&side_,&zero,&error_,&w_.counter};
+            launch(trim_,p_.buckets,args);
+            deferred_trim_=false;
+        }
+        // Issue deferred hash build + full-range recover in two ordered stream launches.
+        // Clear recovering_ before sync so a redundant counter() call cannot re-fire.
+        bool do_recover=recovering_ && !short_recovery_;
+        if(do_recover) {
+            unsigned zero=0;
+            void* hargs[]={&src_,&in_counts_,&in_cap_,&zero,&hash_table_,&p_.hash_slots,&error_};
+            launch(hash_,p_.buckets,hargs);
+            unsigned mask=p_.edges-1,all=p_.edges;
+            void* rargs[]={&keys_[0],&keys_[1],&keys_[2],&keys_[3],&mask,&zero,&all,
+                           &hash_table_,&p_.hash_slots,&w_.survivors,&p_.survivor_capacity,
+                           &w_.counter,&error_};
+            launch(recover_,(p_.edges/64+255)/256,rargs);
+            recovering_=false;
+        }
         check_status();unsigned count=0;copy(&count,w_.counter,4);
         if(filtering_) {
             if(count>live_) throw Error(ErrorCode::driver,"V2 trim population mismatch");
             live_-=count;std::swap(src_,dst_);std::swap(in_counts_,out_counts_);std::swap(in_cap_,out_cap_);
             side_^=1;filtering_=false;
-        } else if(recovering_ && !short_recovery_ && count!=live_)
+        } else if(do_recover && count!=live_)
             throw Error(ErrorCode::driver,"V2 deferred recovery population mismatch");
         return count;
     }
+    // On begin=0: set up recovery state and clear the hash table asynchronously.
+    // Hash build and full-range recover are deferred to counter() as ordered stream launches.
     void compact(unsigned begin,unsigned count) override {
         range(begin,count);
         if(!begin) {
@@ -89,16 +115,8 @@ public:
                 checked(cuMemcpyHtoDAsync(w_.counter,&live_,4,stream_),"V2 oversized tail count");sync();return;
             }
             checked(cuMemsetD8Async(hash_table_,255,8ULL*p_.hash_slots,stream_),"V2 clear endpoint hash");
-            for(unsigned first=0;first<p_.buckets;first+=256) {
-                void* args[]={&src_,&in_counts_,&in_cap_,&first,&hash_table_,&p_.hash_slots,&error_};
-                launch(hash_,std::min(256u,p_.buckets-first),args);
-            }
         }
-        if(short_recovery_) return;
-        unsigned mask=p_.edges-1;
-        void* args[]={&keys_[0],&keys_[1],&keys_[2],&keys_[3],&mask,&begin,&count,&hash_table_,
-                      &p_.hash_slots,&w_.survivors,&p_.survivor_capacity,&w_.counter,&error_};
-        launch(recover_,(count/64+255)/256,args);
+        // All subsequent compact() chunks are no-ops; counter() issues hash+recover.
     }
     void read(std::span<algorithm::Survivor> records) override {
         if(records.size()>p_.survivor_capacity) throw Error(ErrorCode::invalid_request,"V2 survivor copy bound");
@@ -128,7 +146,7 @@ private:
     }
     void launch(CUfunction fn,unsigned blocks,void** args) {
         checked(cuLaunchKernel(fn,blocks,1,1,256,1,1,0,stream_,args,nullptr),"V2 launch");
-        if(++pending_==32) sync(); // bounded queue, cooperative cancellation between chunks
+        if(++pending_==32) sync();
     }
     void record(CUresult r) noexcept {
         if(r!=CUDA_SUCCESS) {cleanup_->last_native_error.store(static_cast<int>(r));cleanup_->failures.fetch_add(1);}
@@ -142,7 +160,7 @@ private:
     CUfunction generate_{},trim_{},hash_{},recover_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
-    bool filtering_=false,recovering_=false,short_recovery_=false;
+    bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
     c29s::Keys keys_{};ExecutionTimings timings_{};
 };
 }
