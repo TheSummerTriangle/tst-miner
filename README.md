@@ -143,3 +143,6 @@ optional. `tst-cuda-solve --plan` only calculates payload bounds. Offline GPU wo
 requires explicit `--run`; default execution is reduced and full-size execution
 needs another explicit flag and larger budgets. See [CUDA.md](docs/CUDA.md) for
 CPU/emulated checks, opt-in Atlas tests and remaining qualification gates.
+
+CUDA V2 feasibility is opt-in (`tst-cuda-solve --v2`); V1 remains the default.
+See [architecture, validation and measured results](docs/CUDA-V2.md).

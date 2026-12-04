@@ -1,21 +1,34 @@
-# Codex state — Phase 2B.7 complete
+# Codex state — Phase 2D V2 feasibility complete
 
-- Worktree TST-Miner-cuda-fused; branch phase2b/cuda-fused, base 48cf7ba.
-  Last pre-pass code b15694d; this pass's code/state commit identified by git log.
-- Added opt-in --fused-rebucket: fuse next histogram preparation into direct
-  endpoint filtering; exact prefix/scatter and original IDs retained. +512 KiB
-  metadata at 29 bits, no new allocation. No full fused-scatter rewrite claimed.
-- 1275 host assertions; 400 fused native assertions including exact partition,
-  overflow, scan boundary, reuse/cancellation; default/direct 396/400 pass.
-  Full-size nonce 41: nine assertions, 132054 exact survivors, same synthetic
-  proof independently accepted by official Swap. Four focused sanitizers and
-  five focused CTest checks pass. Historical mainnet fixture gate remains OPEN.
-- Three direct/fused pairs AB/BA/AB, 28 graphs/process; all 168 complete. Aggregate
-  measured windows: direct 0.85551 GPS / 245.30 W / 0.003488 graphs/J, fused
-  0.81061 GPS / 248.07 W / 0.003268 graphs/J. Peak 7882 MiB both. Regression:
-  -5.25% throughput, -6.30% efficiency; retain opt-in, persistent default unchanged.
-- Receipt docs/CUDA-FUSED-REBUCKET.md and benchmarks/phase2b7-fused.json.
-  Raw private logs/scripts remain outside Git. No cross-agent dependencies.
-- Atlas offline; no live mining, merge, tuning, daemon restart, system/network/
-  infrastructure or Vega changes. No blockers. Exact next action: commit/push
-  this focused pass and stop; no additional optimization authorized.
+- Assignment complete: one CUDA V2 prototype, essential offline validation and
+  matched measurements. Commit/push branch and stop; no further work authorized.
+- Branch phase2d/cuda-v2, isolated worktree TST-Miner-cuda-v2, base dbd7f4a.
+  Last code commit **2b4d073**; final documentation/state commit is separate HEAD.
+- Opt-in --v2 SM 8.6 executor: direct endpoint bucket generation, checked
+  asymmetric ping-pong buffers, shared two-plane degree classification, fused
+  trim/rebucket and exact endpoint-hash/nonce regeneration at recovery. Existing
+  solver/consensus gates retained; V1 default and rejected switches unchanged.
+- 1278 host assertions, 403 V2 native assertions, 396 V1 native assertions,
+  five focused CTests and five CLI plan/conflict checks pass. Four focused
+  sanitizers each pass 403 assertions with zero findings/leaks. Forced generation,
+  destination, hash and tail overflow plus queued/stale cancellation covered.
+- Final-binary nonce-41: nine assertions, 132054 exact survivor IDs/endpoints,
+  same retained proof, independent official Swap acceptance. Historical mainnet
+  fixture gate remains OPEN; no release/mainnet acceptance claim.
+- Three alternating V1-direct/V2 pairs, 28 graphs/process, all 168 complete.
+  Aggregate measured windows: V1 0.84724 GPS / 244.47 W / 0.003466 graphs/J;
+  V2 1.08220 GPS / 182.17 W / 0.005941 graphs/J. +27.73% GPS, +71.42% graphs/J.
+  VRAM 7882/7886 MiB sampled; maximum temperature 49.97°C; returns to 0 MiB.
+  3 GPS target not achieved. V2 device payload 8060665864 bytes, combined bound
+  8072726920. Full receipt docs/CUDA-V2.md and benchmarks/phase2d-cuda-v2.json.
+- Remaining architectural cost: ~0.6865 s trimming, 65536 trim launches and 2343
+  waits/graph. Recommended later task: bounded bucket-based launch scheduling
+  independent of V1 dense chunks, with empty-bucket avoidance; requires new task.
+- Tromp GPL alternative/per-file scope documented; no GGM3 source imported.
+  Atlas stays internet-offline. No mining, merge, daemon restart, tuning,
+  network/system/production or Vega infrastructure changes. No blockers.
+- Benchmark binary SHA256 fca8480173423004d3ed7020ca7cbe09a57be0e46d90b8dfa2591f710aac90b2.
+  Private scripts/raw receipts /tmp/tst-v2 and existing Windows toolchain area;
+  Windows SFTP download truncated at 200 KiB; legacy SCP copied the complete
+  653312-byte results archive, all contents extracted/parsed. No system changes.
+- Exact next action: push phase2d/cuda-v2, report actual results and stop.

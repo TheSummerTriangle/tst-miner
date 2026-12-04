@@ -1,0 +1,245 @@
+{
+  "base_commit": "dbd7f4a",
+  "code_commit": "2b4d073b43d49ade0676ccd82f4ea8842ee3c073",
+  "binary_sha256": "fca8480173423004d3ed7020ca7cbe09a57be0e46d90b8dfa2591f710aac90b2",
+  "order": [
+    "1-direct",
+    "1-v2",
+    "2-v2",
+    "2-direct",
+    "3-direct",
+    "3-v2"
+  ],
+  "method": "28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes. Measure completion 4 to completion 27: 23 graphs, nonces 4..26. Query-midpoint timestamps, interpolated boundary power, trapezoidal gross board energy. See docs/CUDA-V2.md.",
+  "results": {
+    "1-direct": {
+      "graphs": 23,
+      "seconds": 27.094524699999997,
+      "gps": 0.8488799953003051,
+      "watts": 241.18980430283426,
+      "joules": 6534.923110071309,
+      "gpj": 0.0035195517395688264,
+      "solver_gps": 0.848501606112089,
+      "peak_temp": 44.16,
+      "peak_mib": 7882,
+      "max_gap": 0.22218759999999804,
+      "integration_points": 164,
+      "candidates": 0,
+      "core_range": [
+        210,
+        2025
+      ],
+      "mean_generation_seconds": 0.13152728695652177,
+      "mean_trimming_seconds": 0.9746829391304349,
+      "mean_recovery_seconds": 0.07230043913043478,
+      "mean_cpu_recovery_seconds": 0.07169197391304347,
+      "device_payload_bytes": 8057260048,
+      "mean_syncs": 1193.0
+    },
+    "1-v2": {
+      "graphs": 23,
+      "seconds": 21.3631995,
+      "gps": 1.0766177603687126,
+      "watts": 180.89238928139267,
+      "joules": 3864.4402002500533,
+      "gpj": 0.005951702913791177,
+      "solver_gps": 1.0815417644946659,
+      "peak_temp": 44.47,
+      "peak_mib": 7886,
+      "max_gap": 0.3426493999999991,
+      "integration_points": 123,
+      "candidates": 0,
+      "core_range": [
+        2010,
+        2010
+      ],
+      "mean_generation_seconds": 0.11042009565217391,
+      "mean_trimming_seconds": 0.6865822826086956,
+      "mean_recovery_seconds": 0.1275189608695652,
+      "mean_cpu_recovery_seconds": 0.06828655217391306,
+      "device_payload_bytes": 8060665864,
+      "mean_syncs": 2343.0
+    },
+    "2-v2": {
+      "graphs": 23,
+      "seconds": 21.027144999999997,
+      "gps": 1.0938241972459886,
+      "watts": 182.0313645087893,
+      "joules": 3827.599896074166,
+      "gpj": 0.006008987518154729,
+      "solver_gps": 1.09267552138604,
+      "peak_temp": 45.5,
+      "peak_mib": 7886,
+      "max_gap": 0.3229076500000003,
+      "integration_points": 120,
+      "candidates": 0,
+      "core_range": [
+        2010,
+        2010
+      ],
+      "mean_generation_seconds": 0.1103433956521739,
+      "mean_trimming_seconds": 0.681785247826087,
+      "mean_recovery_seconds": 0.12297104782608696,
+      "mean_cpu_recovery_seconds": 0.06386977391304348,
+      "device_payload_bytes": 8060665864,
+      "mean_syncs": 2343.0
+    },
+    "2-direct": {
+      "graphs": 23,
+      "seconds": 27.1868594,
+      "gps": 0.8459969451271007,
+      "watts": 245.6170907917409,
+      "joules": 6677.557313592095,
+      "gpj": 0.0034443732820059443,
+      "solver_gps": 0.8516434767727313,
+      "peak_temp": 49.22,
+      "peak_mib": 7882,
+      "max_gap": 0.21770139999999927,
+      "integration_points": 163,
+      "candidates": 0,
+      "core_range": [
+        1905,
+        2010
+      ],
+      "mean_generation_seconds": 0.13195447826086956,
+      "mean_trimming_seconds": 0.9674151347826087,
+      "mean_recovery_seconds": 0.07479223913043477,
+      "mean_cpu_recovery_seconds": 0.07421375217391306,
+      "device_payload_bytes": 8057260048,
+      "mean_syncs": 1193.0
+    },
+    "3-direct": {
+      "graphs": 23,
+      "seconds": 27.159274399999997,
+      "gps": 0.8468562031981238,
+      "watts": 246.59692513995256,
+      "joules": 6697.393556072229,
+      "gpj": 0.0034341717874929005,
+      "solver_gps": 0.8497720661928841,
+      "peak_temp": 49.97,
+      "peak_mib": 7882,
+      "max_gap": 0.22067185000000045,
+      "integration_points": 163,
+      "candidates": 0,
+      "core_range": [
+        1905,
+        1995
+      ],
+      "mean_generation_seconds": 0.13422308260869567,
+      "mean_trimming_seconds": 0.9691408130434784,
+      "mean_recovery_seconds": 0.07338455652173913,
+      "mean_cpu_recovery_seconds": 0.07280435652173912,
+      "device_payload_bytes": 8057260048,
+      "mean_syncs": 1193.0
+    },
+    "3-v2": {
+      "graphs": 23,
+      "seconds": 21.3685001,
+      "gps": 1.0763506981007058,
+      "watts": 183.58460678400985,
+      "joules": 3922.9276884225746,
+      "gpj": 0.0058629681265545824,
+      "solver_gps": 1.0777859285468792,
+      "peak_temp": 47.91,
+      "peak_mib": 7886,
+      "max_gap": 0.29043105000000047,
+      "integration_points": 123,
+      "candidates": 0,
+      "core_range": [
+        1995,
+        1995
+      ],
+      "mean_generation_seconds": 0.11102602173913044,
+      "mean_trimming_seconds": 0.6912229173913043,
+      "mean_recovery_seconds": 0.12549086521739128,
+      "mean_cpu_recovery_seconds": 0.06616735217391305,
+      "device_payload_bytes": 8060665864,
+      "mean_syncs": 2343.0
+    }
+  },
+  "aggregate": {
+    "direct": {
+      "graphs": 69,
+      "seconds": 81.4406585,
+      "joules": 19909.873979735632,
+      "gps": 0.8472426582847437,
+      "watts": 244.470935604427,
+      "gpj": 0.003465617113911848,
+      "peak_mib": 7882
+    },
+    "v2": {
+      "graphs": 69,
+      "seconds": 63.758844599999996,
+      "joules": 11614.967784746794,
+      "gps": 1.0822027976335067,
+      "watts": 182.17029900110194,
+      "gpj": 0.0059406105362266575,
+      "peak_mib": 7886
+    }
+  },
+  "all_168_graphs_completed": true,
+  "matching_nonce_survivor_pass_candidate_summaries": true,
+  "historical_mainnet_fixture_gate": "OPEN",
+  "environment": {
+    "gpu": "RTX 3080 12 GB",
+    "sm": "8.6",
+    "os": "Windows",
+    "driver": "621.01",
+    "cuda": "13.5.37",
+    "build": "MSVC Release",
+    "power_limit_watts": 350,
+    "settings_changed": false
+  },
+  "validation": {
+    "host_assertions": 1278,
+    "v2_native_assertions": 403,
+    "v1_default_native_assertions": 396,
+    "focused_ctests_passed": 5,
+    "cli_plan_conflict_checks": 5,
+    "full_nonce41_assertions": 9,
+    "exact_full_survivors": 132054,
+    "official_swap_proof_accepted": true,
+    "sanitizers": {
+      "memcheck": {
+        "exit_code": 0,
+        "assertions": 403,
+        "findings": 0
+      },
+      "racecheck": {
+        "exit_code": 0,
+        "assertions": 403,
+        "findings": 0
+      },
+      "initcheck": {
+        "exit_code": 0,
+        "assertions": 403,
+        "findings": 0
+      },
+      "synccheck": {
+        "exit_code": 0,
+        "assertions": 403,
+        "findings": 0
+      }
+    }
+  },
+  "bounds": {
+    "graphs_per_process": 28,
+    "seed": 0,
+    "first_nonce": 0,
+    "bits": 29,
+    "trim_rounds": 64,
+    "survivor_capacity": 262144,
+    "solution_capacity": 16,
+    "memory_bytes": 8589934592,
+    "work_steps_per_graph": 300000000000,
+    "solver_timeout_ms": 60000,
+    "watchdog_seconds": 75,
+    "thermal_stop_celsius": 80,
+    "reserve_bytes": 536870912
+  },
+  "relative_change": {
+    "throughput_percent": 27.732331115673947,
+    "graphs_per_joule_percent": 71.41566252023546,
+    "board_power_percent": -25.48386230424231
+  }
+}
