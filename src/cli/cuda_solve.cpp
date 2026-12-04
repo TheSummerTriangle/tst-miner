@@ -22,7 +22,7 @@ void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--graphs N] [--stop-after-proof]\n"
+                 "  [--graphs N] [--stop-after-proof] [--bucketed]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
@@ -36,12 +36,12 @@ int main(int argc, char** argv) {
     using namespace tst;
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
-        bool run = false, plan_only = false, full = false, stop_after_proof = false;
+        bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
-            if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof") {
-                bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : stop_after_proof;
+            if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof" || name == "--bucketed") {
+                bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : name == "--bucketed" ? bucketed : stop_after_proof;
                 if (flag) throw std::invalid_argument("duplicate flag"); flag = true; continue;
             }
             if (name != "--seed" && name != "--nonce" && name != "--edge-bits" && name != "--device" &&
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
         const auto graphs=small("--graphs",1,128);
         if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
             throw std::invalid_argument("invalid graph count or nonce range");
-        cuda::SolverOptions options;
+        cuda::SolverOptions options; options.bucketed_trimming=bucketed;
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
         options.trim_rounds = small("--trim-rounds", 64, 256);
         options.survivor_capacity = small("--survivors", 262144, 1u<<20);
@@ -115,6 +115,7 @@ int main(int argc, char** argv) {
             const auto& s = result.statistics;
             std::cout << std::setprecision(12) << "{\"backend\":\"" << gpu.name()
                       << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
+                      << ",\"bucketed\":" << (bucketed ? "true" : "false")
                       << ",\"graph_index\":" << index << ",\"seed\":" << get("--seed",0) << ",\"nonce\":" << job.nonce
                       << ",\"pre_pow\":\"" << c29s::hex(job.pre_pow) << "\",\"status\":\"" << solver::describe(result.status) << "\",\"graphs_started\":" << s.graphs_started
                       << ",\"graphs_completed\":" << s.graphs_completed << ",\"edges_generated\":" << s.edges_generated

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 TST Miner contributors
 // Leaf-peeling adaptation of Tromp's Cuckaroo mean solver, copyright (c)
 // 2018-2020 Jiri Vadura (photon) and John Tromp. GPL-2.0-or-later option;
-// see third_party/README.md. Dense counters replace bounded buckets; optional two-bit leaf classification.
+// see third_party/README.md. Exact dense control and bounded ID buckets; optional two-bit leaf classification.
 #include <cuda_runtime.h> // device builtins only; PTX build does not link cudart
 #include "tst/detail/cuda_algorithm.hpp"
 using namespace tst::cuda::algorithm;
@@ -16,6 +16,96 @@ __device__ unsigned reserve_live(bool live, unsigned* counter) {
     return base + __popc(mask & ((1u << lane)-1));
 }
 extern "C" {
+// Exact histogram -> prefix ranges -> original-ID scatter. Unlike fixed padded
+// buckets, capacity is exactly the histogram population and total capacity is N.
+__global__ void tst_bucket_histogram(const Edge* edges, const std::uint8_t* alive,
+    unsigned* counts, unsigned side, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<count && alive[begin+i]) atomicAdd(counts+(endpoint(edges[begin+i],side)>>12),1u);
+}
+__global__ void tst_bucket_scan(const unsigned* counts, unsigned* offsets,
+    unsigned* groups, unsigned buckets) {
+    __shared__ unsigned scan[256];
+    unsigned t=threadIdx.x, b=blockIdx.x*256+t;
+    unsigned value=b<buckets ? counts[b] : 0;
+    scan[t]=value; __syncthreads();
+    for (unsigned d=1;d<256;d*=2) {
+        unsigned add=t>=d ? scan[t-d] : 0;
+        __syncthreads(); scan[t]+=add; __syncthreads();
+    }
+    if (b<buckets) offsets[b]=scan[t]-value;
+    if (t==255) groups[blockIdx.x]=scan[t];
+}
+// At most 512 groups for 29-bit graphs; all 256 lanes execute every barrier.
+__global__ void tst_bucket_scan_groups(unsigned* groups, unsigned count, unsigned* status) {
+    __shared__ unsigned scan[512];
+    unsigned t=threadIdx.x;
+    scan[t]=t<count ? groups[t] : 0;
+    scan[t+256]=t+256<count ? groups[t+256] : 0;
+    __syncthreads();
+    unsigned own0=scan[t], own1=scan[t+256];
+    for (unsigned d=1;d<512;d*=2) {
+        unsigned a=t>=d ? scan[t-d] : 0;
+        unsigned b=t+256>=d ? scan[t+256-d] : 0;
+        __syncthreads(); scan[t]+=a; scan[t+256]+=b; __syncthreads();
+    }
+    if (t<count) groups[t]=scan[t]-own0;
+    if (t+256<count) groups[t+256]=scan[t+256]-own1;
+    if (!t) status[0]=scan[511];
+}
+__global__ void tst_bucket_offsets(unsigned* offsets, const unsigned* groups,
+    const unsigned* status, unsigned buckets) {
+    unsigned b=blockIdx.x*blockDim.x+threadIdx.x;
+    if (b<buckets) offsets[b]+=groups[b/256];
+    if (!b) offsets[buckets]=status[0];
+}
+__global__ void tst_bucket_scatter(const Edge* edges, const std::uint8_t* alive,
+    unsigned* ids, unsigned* cursors, const unsigned* offsets, unsigned* status,
+    unsigned size, unsigned side, unsigned begin, unsigned count) {
+    unsigned i=blockIdx.x*blockDim.x+threadIdx.x;
+    if (i<count && alive[begin+i]) {
+        unsigned b=endpoint(edges[begin+i],side)>>12;
+        unsigned start=offsets[b], end=offsets[b+1];
+        unsigned slot=atomicAdd(cursors+b,1u);
+        if (start<=end && end<=size && slot<end-start) ids[start+slot]=begin+i;
+        else atomicExch(status+1,1u); // never write outside the exact bucket range
+    }
+}
+// Tromp-style bucket-local degree table; exact counters retain degree >= 2.
+// Global degree atomics disappear. The endpoints remain in their original array.
+__global__ void tst_bucket_filter(const Edge* edges, std::uint8_t* alive,
+    const unsigned* ids, const unsigned* cursors, const unsigned* offsets,
+    unsigned* status, unsigned* removed, unsigned size, unsigned side, unsigned first) {
+    __shared__ unsigned degree[4096];
+    __shared__ unsigned warp_removed[8];
+    unsigned b=first+blockIdx.x, t=threadIdx.x;
+    unsigned start=offsets[b], end=offsets[b+1];
+    if (start>end || end>size || cursors[b]!=end-start) {
+        if (!t) atomicExch(status+1,1u);
+        return; // uniform block decision before any barrier
+    }
+    for (unsigned i=t;i<4096;i+=256) degree[i]=0;
+    __syncthreads();
+    for (unsigned i=start+t;i<end;i+=256) {
+        unsigned id=ids[i];
+        atomicAdd(degree+(endpoint(edges[id],side)&4095),1u);
+    }
+    __syncthreads();
+    unsigned local_removed=0;
+    for (unsigned i=start+t;i<end;i+=256) {
+        unsigned id=ids[i];
+        if (!retain(degree[endpoint(edges[id],side)&4095])) { alive[id]=0; ++local_removed; }
+    }
+    for (unsigned d=16;d;d/=2) local_removed+=__shfl_down_sync(0xffffffffu,local_removed,d);
+    if (!(t&31)) warp_removed[t/32]=local_removed;
+    __syncthreads();
+    if (!t) {
+        unsigned total=0;
+        for (unsigned i=0;i<8;++i) total+=warp_removed[i];
+        if (total) atomicAdd(removed,total);
+    }
+}
+
 __global__ void tst_active_pack(const std::uint8_t* alive, unsigned* ids, unsigned* counter,
     unsigned capacity, unsigned begin, unsigned count) {
     unsigned i=blockIdx.x*blockDim.x+threadIdx.x;

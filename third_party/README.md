@@ -124,3 +124,16 @@ Phase 2B.3: `src/cuda/kernels.cu` adds original global two-bit degree classifica
 inspired by the admitted Tromp counting technique, under the same selected GPL
 alternative and retained attribution. No new source import or license grant is
 required; the regressing experiment is opt-in. See `docs/CUDA-LOCALITY.md`.
+
+## Phase 2B.5 bucket prototype
+
+`src/cuda/kernels.cu` adapts the bucket-local shared degree counting/filtering
+structure of `src/cuckaroo/mean.cu::Round` at the same admitted Tromp revision
+`558528250f981e900e9d1b1d3fd87a741a54e6e5` (Jiri Vadura/photon and John Tromp,
+2018–2020). The existing GPL-2.0-or-later alternative and contributor notices
+remain applicable and compatible with GPL-3.0-or-later. No new upstream file or
+binary is imported. Original project histogram, prefix scan, bounds checking and
+ID scatter replace upstream padded buckets and clamped writes; exact shared
+counters replace its two-bit table. Original IDs/endpoints and zero-valued edges
+remain valid. Executor/layout/test glue is project code. See
+[CUDA-BUCKETED.md](../docs/CUDA-BUCKETED.md) for the bounded experiment.

@@ -158,6 +158,11 @@ if(BUILD_TESTING)
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedPtx.cmake)
     set_tests_properties(cuda-ptx-embedding PROPERTIES TIMEOUT 10)
     add_executable(tst-cuda-solver-tests tests/cuda_solver_tests.cpp)
+    target_compile_definitions(tst-cuda-solver-tests PRIVATE
+        TST_SYNTHETIC_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/phase2b4-synthetic-positive.txt")
+    add_test(NAME synthetic-positive-regression COMMAND tst-consensus-tests --synthetic-proof
+        ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/phase2b4-synthetic-positive.txt)
+    set_tests_properties(synthetic-positive-regression PROPERTIES TIMEOUT 30)
     target_include_directories(tst-cuda-solver-tests PRIVATE tests/oracle)
     target_link_libraries(tst-cuda-solver-tests PRIVATE tst_cuda swap_oracle swap_reduced_10 swap_reduced_12 Threads::Threads)
     add_test(NAME cuda-solver-host COMMAND tst-cuda-solver-tests)

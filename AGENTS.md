@@ -60,18 +60,20 @@
 
 ## Current checkpoint
 
-Phase 2B.4 complete on phase2b/cuda-persistent, worktree TST-Miner-cuda-persistent,
-based on accepted 0e2d6b6. GPU resources persist across successful same-size graphs;
-TST_CUDA_NO_PERSISTENCE=1 retains per-graph control. Two-bit counting stays disabled.
-Three alternating three-graph pairs: median steady control/persistent throughput
-0.6382646 / 0.8108099 G/s; graph 1.5667484 / 1.2333347 s; trimming 1.0421594 /
-1.0290947 s; sampled VRAM 6856 MiB both. Cold-start improvement not established.
-Bounded seed-0 offline batch stopped after 39 complete graphs, nonces 3..41;
-one full-size 32-edge proof at nonce 41 independently passes official Swap code.
-Retained synthetic artifact is NOT the historical mainnet fixture; see
-benchmarks/phase2b4-synthetic-positive.txt and docs/CUDA-PERSISTENT.md.
-1270 host and 220 native assertions pass; four focused sanitizers pass. Cache
-reset/resize, stale/queued cancellation, cleanup errors and budget gates retained.
-No solver limits hit in proof batch. Historical fixture/consensus/stability/release
-gates remain open. Atlas offline; no mining, merge, restart, system or Vega changes.
-Commit/push and stop; no further optimization authorized.
+Phase 2B.5 complete on phase2b/cuda-bucketed, based on 3638ca7. Bounded Tromp-style
+bucket/shared counting prototype is opt-in only (`--bucketed`); rejected as default.
+Three alternating three-graph pairs: median steady control/bucket throughput
+0.809102 / 0.788755 graphs/s, graph 1.235939 / 1.267821 s, trim 1.038583 /
+1.074205 s; sampled VRAM 6856 / 6858 MiB. All three regress; retain persistent
+exact-degree control and active compaction; two-bit classification stays disabled.
+Prototype reuses degree storage for original IDs, adds 1,050,636 metadata bytes,
+and fails closed on bucket overflow/population mismatch. Seed 0 nonce 41 recovers
+the exact retained 32-edge synthetic proof on both paths (official Swap accepts);
+132,054 exact final survivors agree. This is NOT the historical mainnet fixture.
+1272 host, 394 control / 398 bucket native assertions, five focused CTest checks,
+and four focused sanitizers pass. Next measured prototype cost is combined shared
+count/filter (479 ms across eight early passes, including endpoint gathers).
+See docs/CUDA-BUCKETED.md and benchmarks/phase2b5-bucketed.json. Historical mainnet
+fixture/consensus/stability/release gates remain open. No Atlas operations, mining,
+merge, daemon restart, system changes or Vega modifications. Commit/push and stop;
+no further optimization authorized.

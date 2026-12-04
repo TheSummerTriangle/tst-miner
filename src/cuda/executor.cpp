@@ -49,6 +49,18 @@ public:
             checked(cuModuleGetFunction(&active_count_fn_, module_, "tst_active_count"), "active count");
             checked(cuModuleGetFunction(&active_filter_, module_, "tst_active_filter"), "active filter");
             checked(cuModuleGetFunction(&active_recover_, module_, "tst_active_recover"), "active recover");
+            checked(cuModuleGetFunction(&histogram_, module_, "tst_bucket_histogram"), "bucket histogram");
+            checked(cuModuleGetFunction(&scan_, module_, "tst_bucket_scan"), "bucket scan");
+            checked(cuModuleGetFunction(&scan_groups_, module_, "tst_bucket_scan_groups"), "bucket scan groups");
+            checked(cuModuleGetFunction(&offsets_fn_, module_, "tst_bucket_offsets"), "bucket offsets");
+            checked(cuModuleGetFunction(&scatter_, module_, "tst_bucket_scatter"), "bucket scatter");
+            checked(cuModuleGetFunction(&bucket_filter_, module_, "tst_bucket_filter"), "bucket filter");
+            if (plan_.buckets && (major!=8 || minor!=6))
+                throw Error(ErrorCode::invalid_device,"Bucket prototype requires SM 8.6");
+            counts_=w_.degrees+4ULL*plan_.edges;
+            offsets_=counts_+4ULL*plan_.buckets;
+            groups_=offsets_+4ULL*(plan_.buckets+1);
+            status_=groups_+4ULL*((plan_.buckets+255)/256);
             // Measured regression: experimental two-bit path is opt-in only.
             locality_enabled_ = major == 8 && minor == 6 && std::getenv("TST_CUDA_LOCALITY_BITS");
             compaction_enabled_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_NO_COMPACTION");
@@ -70,7 +82,7 @@ public:
         timings_={};
         sync(); // drain before changing buffer interpretation or graph identity
         active_=false; filtering_=false; active_count_=0; side_=0; ids_=0; output_=0;
-        calls_={}; samples_={}; milliseconds_={}; sampling_=false;
+        calls_={}; samples_={}; milliseconds_={}; sampling_=false; bucket_scattered_=false;
     }
     ExecutionTimings timings() const override { return timings_; }
     void generate(const c29s::Keys& input, std::uint32_t begin, std::uint32_t count) override {
@@ -85,6 +97,14 @@ public:
         range(begin, count);
         locality_begin(begin);
         if (active_) { active_op(active_clear_, side_, begin, count); locality_end(0,begin,count); return; }
+        if (bucketed()) {
+            if (!begin) {
+                checked(cuMemsetD32Async(counts_,0,plan_.buckets,stream_),"clear bucket histogram");
+                checked(cuMemsetD32Async(status_,0,2,stream_),"clear bucket status");
+            }
+            void* args[]={&w_.edges,&w_.alive,&counts_,&side_,&begin,&count};
+            launch(histogram_,count,args,true); locality_end(0,begin,count); return;
+        }
         profile_begin(0);
         // Solver chunks are 64-aligned, so bitmap words are disjoint across clears.
         if (locality_enabled_ && (begin%16 || count%16))
@@ -99,6 +119,22 @@ public:
         range(begin, count); partition(side);
         locality_begin(begin);
         if (active_) { active_op(active_count_fn_, side, begin, count); locality_end(1,begin,count); return; }
+        if (bucketed()) {
+            if (!begin) {
+                auto groups=(plan_.buckets+255)/256;
+                void* a[]={&counts_,&offsets_,&groups_,&plan_.buckets};
+                launch(scan_,groups*256,a,true);
+                void* b[]={&groups_,&groups,&status_};
+                launch(scan_groups_,256,b,true);
+                void* c[]={&offsets_,&groups_,&status_,&plan_.buckets};
+                launch(offsets_fn_,plan_.buckets,c,true);
+                checked(cuMemsetD32Async(counts_,0,plan_.buckets,stream_),"clear bucket cursors");
+            }
+            void* args[]={&w_.edges,&w_.alive,&w_.degrees,&counts_,&offsets_,&status_,&plan_.edges,&side,&begin,&count};
+            launch(scatter_,count,args,true);
+            if (begin+count==plan_.edges) bucket_scattered_=true;
+            locality_end(1,begin,count); return;
+        }
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &side, &begin, &count};
         profile_begin(1); launch(locality_enabled_ ? count_bits_ : count_, count, args, true); profile_end(1); locality_end(1,begin,count);
     }
@@ -114,13 +150,27 @@ public:
             void* args[] = {&w_.edges, &ids_, &w_.degrees, &output_, &w_.counter, &side, &begin, &count};
             launch(active_filter_, count, args, true); locality_end(2,begin,original_count); return;
         }
+        if (bucketed()) {
+            // Solver chunks may be smaller than a node bucket. Assign each bucket
+            // exactly once to the chunk containing its first node ID.
+            unsigned first=(begin+4095)/4096;
+            unsigned end=std::min(plan_.buckets,(begin+count+4095)/4096);
+            if (first<end) {
+                void* args[]={&w_.edges,&w_.alive,&w_.degrees,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first};
+                checked(cuLaunchKernel(bucket_filter_,end-first,1,1,256,1,1,0,stream_,args,nullptr),"bucket filter launch");
+                trim_submitted();
+            }
+            locality_end(2,begin,count); return;
+        }
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &w_.counter, &side, &begin, &count};
         profile_begin(2); launch(locality_enabled_ ? filter_bits_ : filter_, count, args, true); profile_end(2); locality_end(2,begin,count);
     }
     void reset_counter() override {
+        if (bucketed() && bucket_scattered_) check_buckets();
         checked(cuMemsetD32Async(w_.counter, 0, 1, stream_), "cuMemsetD32Async counter"); sync();
     }
     std::uint32_t counter() override {
+        if (bucketed() && bucket_scattered_) check_buckets();
         sync(); // non-blocking stream must finish before the pageable host copy
         std::uint32_t count = 0;
         // Synchronous copy into ordinary pageable host memory; no pinned allocations.
@@ -131,6 +181,7 @@ public:
             if (count > active_count_) throw Error(ErrorCode::driver, "Active filter overflow");
             auto removed = active_count_-count; active_count_=count; std::swap(ids_,output_); return removed;
         }
+        bucket_scattered_=false;
         return count;
     }
     void compact(std::uint32_t begin, std::uint32_t count) override {
@@ -175,6 +226,15 @@ public:
           checked(cuMemcpyDtoH(records.data(), w_.survivors, records.size_bytes()), "cuMemcpyDtoH survivors"); }
     }
 private:
+    bool bucketed() const { return plan_.buckets && !active_; }
+    void check_buckets() {
+        sync();
+        std::array<unsigned,2> status{};
+        { WallTimer timer{timings_.transfer_seconds}; ++timings_.transfers;
+          checked(cuMemcpyDtoH(status.data(),status_,sizeof(status)),"bucket bounds status"); }
+        if (status[0]>plan_.edges || status[1])
+            throw Error(ErrorCode::driver,"Bucket overflow/population mismatch; graph discarded");
+    }
     void active_op(CUfunction function, unsigned side, unsigned begin, unsigned count) {
         if (begin>=active_count_) return;
         count=std::min(count,active_count_-begin);
@@ -244,6 +304,9 @@ private:
     bool locality_enabled_ = false, compaction_enabled_ = false, active_ = false, filtering_ = false;
     unsigned threshold_shift_=4, active_count_=0, side_=0;
     Address ids_=0, output_=0;
+    bool bucket_scattered_=false;
+    Address counts_=0, offsets_=0, groups_=0, status_=0;
+    CUfunction histogram_{}, scan_{}, scan_groups_{}, offsets_fn_{}, scatter_{}, bucket_filter_{};
     CUfunction pack_{}, active_clear_{}, active_count_fn_{}, active_filter_{}, active_recover_{};
     unsigned batch_limit_ = 1, pending_ = 0;
     bool profile_ = false, sampling_ = false, locality_profile_ = false;

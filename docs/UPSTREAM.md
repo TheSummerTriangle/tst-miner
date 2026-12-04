@@ -279,3 +279,9 @@ classification, inspired by the already admitted Tromp two-bit counting techniqu
 No bucket/shared-memory implementation or new upstream source is copied. Existing
 GPL-2.0-or-later election and notices apply. The measured regression is opt-in
 only; see [CUDA-LOCALITY.md](CUDA-LOCALITY.md).
+
+Phase 2B.5 further adapts the admitted Tromp `mean.cu::Round` bucket-local shared
+degree table and alternating leaf filter, retaining its GPL-2.0-or-later option
+and notices. Histogram/prefix/ID layout and fail-closed bounds checks are original
+project code; no padded/clamped upstream writes or additional dependency imported.
+The per-file decision is in [third_party/README.md](../third_party/README.md).

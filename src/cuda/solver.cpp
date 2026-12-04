@@ -131,7 +131,12 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
     plan.edges = std::uint32_t{1} << graph.edge_bits;
     plan.survivor_capacity = std::min(plan.edges, options.survivor_capacity);
     // Device: endpoints 8N + live bytes N + one partition's degree array 4N.
-    plan.device_bytes = 13ULL*plan.edges + 12ULL*plan.survivor_capacity + 4;
+    plan.buckets = options.bucketed_trimming ? std::max(1u, plan.edges >> 12) : 0;
+    // Reuse 4N degree bytes for bucket IDs. Counts, exact offsets, scan groups and
+    // total/overflow status are the only extra device storage (1,050,636 at 29 bits).
+    plan.degree_bytes = 4ULL*plan.edges;
+    if (plan.buckets) plan.degree_bytes += 4ULL*(2*plan.buckets+1+(plan.buckets+255)/256+2);
+    plan.device_bytes = 9ULL*plan.edges + plan.degree_bytes + 12ULL*plan.survivor_capacity + 4;
     // Host: records 12C + labels 8C + heads 8C + links 16C + visited 2C.
     plan.host_bytes = 46ULL*plan.survivor_capacity + limits.max_solutions*sizeof(solver::Candidate);
     return plan;
@@ -158,7 +163,7 @@ struct Resources {
               AllocationPolicy{p.device_bytes,options.reserve_bytes},stop,cleanup); }
         { Timer timer{stats.allocation_seconds};
           edges=session->allocate(8ULL*p.edges,stop); alive=session->allocate(p.edges,stop);
-          degrees=session->allocate(4ULL*p.edges,stop);
+          degrees=session->allocate(p.degree_bytes,stop);
           survivors=session->allocate(12ULL*p.survivor_capacity,stop); counter=session->allocate(4,stop); }
         { Timer timer{stats.initialization_seconds};
           session->with_context([&] {
@@ -227,7 +232,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity)) {
+        if (resources && (resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }

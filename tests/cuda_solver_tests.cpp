@@ -5,6 +5,7 @@
 #include "oracle.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <chrono>
 #include <condition_variable>
@@ -187,6 +188,14 @@ void bounds() {
     limit = {}; limit.work_steps = 1024; r = gpu.solve(job,limit);
     check(r.status == solver::Status::work_limit && r.statistics.edges_generated == 1024 && !r.statistics.graphs_completed,
           "partial generation/trim counted complete"); h.clean();
+    SolverOptions bucket_options; bucket_options.bucketed_trimming=true;
+    const auto bucket_plan=memory_plan({29},{},bucket_options);
+    check(bucket_plan.buckets==131072 && bucket_plan.degree_bytes==4ULL*(1u<<29)+1050636 &&
+          bucket_plan.device_bytes==plan.device_bytes+1050636,"bucket memory bound arithmetic");
+    h.options.bucketed_trimming=true;
+    limit={}; limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
+    check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"bucket metadata escaped memory budget");
+    h.options.bucketed_trimming=false;
     h.options.survivor_capacity = 1; r = h.solver().solve(job);
     check(r.status == solver::Status::memory_limit && r.statistics.survivors > 1 && !r.statistics.graphs_completed && r.candidates.empty(),
           "survivor overflow silently truncated"); h.clean();
@@ -270,8 +279,8 @@ void persistent_resources() {
 // Exercise cancellation after completed generation or queued trimming work.
 class CancelNativeWork final : public Executor {
 public:
-    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, unsigned stage, bool& packed, bool* armed=nullptr)
-        : inner_(std::move(inner)), stop_(stop), stage_(stage), packed_(packed), armed_(armed) {}
+    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, unsigned stage, bool& packed, bool* armed=nullptr, std::vector<algorithm::Survivor>* capture=nullptr)
+        : inner_(std::move(inner)), stop_(stop), stage_(stage), packed_(packed), armed_(armed), capture_(capture) {}
     void begin_graph() override { inner_->begin_graph(); }
     ExecutionTimings timings() const override { return inner_->timings(); }
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
@@ -289,22 +298,25 @@ public:
         inner_->trim_round_done(live,chunk,stop);
         if (packs) { packed_=true; if(armed() && stage_==2) stop_.request_stop(); }
     }
-    void read(std::span<algorithm::Survivor> output) override { inner_->read(output); }
+    void read(std::span<algorithm::Survivor> output) override {
+        inner_->read(output); if(capture_) capture_->assign(output.begin(),output.end());
+    }
 private:
     std::unique_ptr<Executor> inner_;
     std::stop_source& stop_;
     unsigned stage_;
     bool& packed_;
     bool* armed_;
+    std::vector<algorithm::Survivor>* capture_;
     bool armed() const { return !armed_ || *armed_; }
 };
 // Inspect exact survivor IDs/endpoints after every native partition, before
 // CPU cycle recovery can hide a classification error on an acyclic component.
 class DifferentialNative final : public Executor {
 public:
-    DifferentialNative(std::unique_ptr<Executor> inner, const MemoryPlan& plan)
-        : inner_(std::move(inner)), edges_(plan.edges), alive_(plan.edges,1) {
-        if (plan.edges > 4096 || plan.survivor_capacity < plan.edges)
+    DifferentialNative(std::unique_ptr<Executor> inner, const MemoryPlan& plan, bool overflow=false, bool counts_only=false)
+        : inner_(std::move(inner)), edges_(plan.edges), alive_(plan.edges,1), overflow_(overflow), counts_only_(counts_only) {
+        if (plan.edges > (counts_only ? 1u<<21 : 16384u) || (!counts_only && plan.survivor_capacity < plan.edges))
             throw std::runtime_error("differential test requires bounded complete survivor storage");
     }
     void begin_graph() override {
@@ -317,7 +329,14 @@ public:
             algorithm::generate_block({{k[0],k[1],k[2],k[3]}},i,static_cast<unsigned>(edges_.size()-1),edges_.data()+i);
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
-    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override {
+        inner_->count_degrees(s,b,n);
+        if (overflow_ && !s && b+n==edges_.size()) {
+            // Duplicate a scatter tail without rebuilding histogram capacity.
+            // Every duplicate reservation must be bounded and reported.
+            inner_->count_degrees(s,b ? b : 64,b ? n : n-64);
+        }
+    }
     void filter(unsigned s,std::uint32_t b,std::uint32_t n) override {
         inner_->filter(s,b,n); side_=s; filtering_=true;
     }
@@ -332,6 +351,10 @@ public:
         unsigned removed=0;
         for (unsigned id=0;id<edges_.size();++id)
             if (alive_[id] && degree[algorithm::endpoint(edges_[id],side_)]<2) { alive_[id]=0; ++removed; }
+        if (counts_only_) {
+            check(result==removed,"multi-group bucket scan changed partition population");
+            return result;
+        }
         inner_->reset_counter();
         inner_->compact(0,static_cast<unsigned>(edges_.size()));
         const auto count=inner_->counter();
@@ -359,7 +382,7 @@ private:
     std::vector<algorithm::Edge> edges_;
     std::vector<std::uint8_t> alive_;
     unsigned side_=0;
-    bool filtering_=false;
+    bool filtering_=false, overflow_=false, counts_only_=false;
 };
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
@@ -370,11 +393,11 @@ void native_reduced(int ordinal) {
         condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
-    SolverOptions options; options.ordinal = ordinal; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    SolverOptions options; options.ordinal = ordinal; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
-    for (auto bits : {10u, 12u}) for (unsigned seed : {0u, 1u}) {
+    for (auto bits : {10u, 12u, 14u}) for (unsigned seed : {0u, 1u}) {
         auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;
         const auto result = gpu.solve(job, limits, stop.get_token());
@@ -387,11 +410,29 @@ void native_reduced(int ordinal) {
         if (bits == 10 && seed == 0) check(!result.candidates.empty(), "native reduced known positive missed");
         for (const auto& c : result.candidates) {
             const auto code = bits == 10 ? tst_reduced_verify10(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data())
-                : tst_reduced_verify12(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data());
+                : bits == 12 ? tst_reduced_verify12(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data()) : 0;
             check(code == 0 && solver::validate_candidate(job,c) == c29s::Error::ok, "native reduced oracle rejected proof");
         }
     }
     gpu.release_resources();
+    if (options.bucketed_trimming) {
+        CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
+        });
+        rejects(ErrorCode::driver,[&] { overflow.solve(solver::synthetic_job(0,18),{},stop.get_token()); });
+        overflow.release_resources();
+        // 512 buckets cross a scan-group boundary; both groups are populated.
+        // Stop at the explicit survivor cap after two passes, before CPU DFS.
+        auto medium_options=options; medium_options.trim_rounds=1; medium_options.survivor_capacity=1;
+        medium_options.chunk_edges=1u<<20;
+        CudaSolver medium(medium_options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,false,true);
+        });
+        const auto mid=medium.solve(solver::synthetic_job(0,0,{21}),{64ULL*1024*1024,20000000,16},stop.get_token());
+        check(mid.status==solver::Status::memory_limit && mid.statistics.trim_passes==2 && mid.statistics.survivors>1,
+              "multi-group scan test failed to reach bounded recovery stop");
+        medium.release_resources();
+    }
     auto cleanup = std::make_shared<CleanupStatus>();
     auto driver = native_driver();
     {
@@ -442,17 +483,57 @@ void native_reduced(int ordinal) {
     deadline.request_stop();
     std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
 }
+// One deterministic full-size positive job, both implementations, exact final
+// survivor IDs/endpoints and proof equality. No search, network or mainnet gate.
+void native_full(int ordinal) {
+    std::ifstream in(TST_SYNTHETIC_FIXTURE);
+    std::string pre,nonce,proof;
+    if(!std::getline(in,pre) || !std::getline(in,nonce) || !std::getline(in,proof))
+        throw std::runtime_error("missing retained synthetic fixture");
+    auto job=solver::synthetic_job(0,41,{29});
+    check(c29s::hex(job.pre_pow)==pre && job.nonce==c29s::parse_u32(nonce),"positive job fixture identity changed");
+    const auto expected=c29s::parse_proof(proof);
+    std::vector<algorithm::Survivor> control, bucket;
+    std::vector<solver::Candidate> candidates;
+    std::stop_source stop;
+    bool packed=false,armed=false;
+    solver::Limits limits{8589934592ULL,300000000000ULL,16};
+    for (bool enabled : {false,true}) {
+        auto& capture=enabled ? bucket : control;
+        SolverOptions options; options.ordinal=ordinal; options.bucketed_trimming=enabled;
+        CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
+        });
+        const auto r=gpu.solve(job,limits);
+        check(r.status==solver::Status::complete && r.statistics.graphs_completed==1,"full-size differential incomplete");
+        check(r.candidates.size()==1 && std::equal(expected.begin(),expected.end(),r.candidates[0].edges.begin(),r.candidates[0].edges.end()),
+              "retained full-size positive proof changed/missing");
+        c29s::Hash hash{};
+        check(oracle::verify(job.pre_pow,job.nonce,r.candidates[0].edges,hash)==0,"official Swap rejected recovered proof");
+        if (!enabled) candidates=r.candidates;
+        else check(candidates==r.candidates,"full-size proof sets differ");
+        gpu.release_resources();
+        std::sort(capture.begin(),capture.end(),[](auto a,auto b) { return a.id<b.id; });
+    }
+    check(control.size()==bucket.size() && std::equal(control.begin(),control.end(),bucket.begin(),[](auto a,auto b) {
+        return a.id==b.id && a.u==b.u && a.v==b.v;
+    }),"full-size exact survivor differential failed");
+    std::cout << checks << " full-size assertions passed; " << control.size()
+              << " exact survivors agree; seed 0 nonce 41 proof recovered on both paths; historical gate OPEN\n";
+}
 }
 int main(int argc, char** argv) {
     try {
         if (argc != 1) {
-            if ((argc != 3 && argc != 5) || std::string_view(argv[1]) != "--native" || std::string_view(argv[2]) != "--run" ||
+            if ((argc != 3 && argc != 5) || (std::string_view(argv[1]) != "--native" && std::string_view(argv[1]) != "--native-full") || std::string_view(argv[2]) != "--run" ||
                 (argc == 5 && std::string_view(argv[3]) != "--device")) {
-                std::cerr << "Usage: no arguments for CPU tests; --native --run [--device N] for opt-in GPU test\n"; return 2;
+                std::cerr << "Usage: no arguments for CPU tests; (--native | --native-full) --run [--device N] for opt-in GPU tests\n"; return 2;
             }
             const auto ordinal = argc == 5 ? c29s::parse_u32(argv[4]) : 0;
             if (ordinal > 0x7fffffffu) throw std::invalid_argument("device ordinal too large");
-            native_reduced(static_cast<int>(ordinal)); return 0;
+            if (std::string_view(argv[1])=="--native-full") native_full(static_cast<int>(ordinal));
+            else native_reduced(static_cast<int>(ordinal));
+            return 0;
         }
         generation(); solutions(); bounds(); cancellation_and_faults(); persistent_resources();
         std::cout << checks << " CUDA solver CPU/emulation assertions passed; no native CUDA/mainnet validation\n";

@@ -7,6 +7,7 @@
 
 namespace tst::cuda {
 struct SolverOptions {
+    bool bucketed_trimming = false; // bounded SM 8.6 prototype; persistent dense control remains default
     bool reuse_resources = true; // set false for per-graph allocation/control
     int ordinal = 0;
     unsigned trim_rounds = 64; // each round trims both partitions
@@ -16,7 +17,8 @@ struct SolverOptions {
 };
 struct MemoryPlan {
     std::uint32_t edges = 0, survivor_capacity = 0;
-    std::uint64_t device_bytes = 0, host_bytes = 0;
+    std::uint32_t buckets = 0; // zero selects dense control; 4096 node IDs per bucket
+    std::uint64_t degree_bytes = 0, device_bytes = 0, host_bytes = 0;
     std::uint64_t total_bytes() const { return device_bytes + host_bytes; }
 };
 MemoryPlan memory_plan(solver::Graph, const solver::Limits&, const SolverOptions&);
