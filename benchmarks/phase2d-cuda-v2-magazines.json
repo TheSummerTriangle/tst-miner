@@ -1,6 +1,6 @@
 {
   "base_commit": "bbd6116",
-  "code_commit": "",
+  "code_commit": "51f1d73",
   "binary_sha256": {
     "v2_batching_control": "8799f9bdbf6189c31b60567674de123029e67aba782e8b411686ed5a71c8575b",
     "v2_magazines": "c3316d547655a41d75e9958a1ba2bb88a5dfb5c2a12178da772a2551748f5039"
