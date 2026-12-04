@@ -196,6 +196,11 @@ void bounds() {
     const auto endpoint_plan=memory_plan({29},{},bucket_options);
     check(endpoint_plan.device_bytes==bucket_plan.device_bytes+2ULL*(1u<<29) && endpoint_plan.total_bytes()<8589934592ULL,
           "direct endpoint plan escaped its 8 GiB payload bound");
+    bucket_options.endpoint_locality=false; bucket_options.fused_rebucket=true;
+    const auto fused_plan=memory_plan({29},{},bucket_options);
+    check(fused_plan.endpoint_locality && fused_plan.fused_rebucket &&
+          fused_plan.device_bytes==endpoint_plan.device_bytes+4ULL*endpoint_plan.buckets &&
+          fused_plan.total_bytes()<8589934592ULL,"fused histogram memory bound");
     h.options.endpoint_locality=true;
     limit={}; limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"endpoint plane escaped memory budget");
@@ -401,7 +406,7 @@ void native_reduced(int ordinal) {
         condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
-    SolverOptions options; options.ordinal = ordinal; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    SolverOptions options; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
@@ -423,7 +428,7 @@ void native_reduced(int ordinal) {
         }
     }
     gpu.release_resources();
-    if (options.bucketed_trimming || options.endpoint_locality) {
+    if (options.bucketed_trimming || options.endpoint_locality || options.fused_rebucket) {
         CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
         });
@@ -508,7 +513,7 @@ void native_full(int ordinal) {
     solver::Limits limits{8589934592ULL,300000000000ULL,16};
     for (bool enabled : {false,true}) {
         auto& capture=enabled ? bucket : control;
-        SolverOptions options; options.ordinal=ordinal; options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.bucketed_trimming=enabled && !options.endpoint_locality;
+        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.bucketed_trimming=enabled && !options.endpoint_locality && !options.fused_rebucket;
         CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
         });

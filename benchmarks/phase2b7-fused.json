@@ -1,0 +1,149 @@
+{
+  "base_commit": "48cf7ba",
+  "order": [
+    "1-direct",
+    "1-fused",
+    "2-fused",
+    "2-direct",
+    "3-direct",
+    "3-fused"
+  ],
+  "method": "28 graphs/process, nonces 0..27, seed 0. Observe flushed completion 4 to 27: 23 graphs, nonces 4..26. Trapezoidal board power over identical monotonic observation window; boundary polling uncertainty about 1-2%. See docs/CUDA-FUSED-REBUCKET.md.",
+  "results": {
+    "1-direct": {
+      "seconds": 26.941043899999997,
+      "gps": 0.8537159913094534,
+      "watts": 242.34192037775998,
+      "joules": 6528.944315707536,
+      "gpj": 0.0035227747225023637,
+      "solver_gps": 0.8527746898785656,
+      "peak_temp": 45.41,
+      "peak_mib": 7882,
+      "max_gap": 0.2444545,
+      "samples": 163,
+      "candidates": 0,
+      "core_range": [
+        210,
+        2025
+      ]
+    },
+    "1-fused": {
+      "seconds": 28.291431699999997,
+      "gps": 0.8129669874571955,
+      "watts": 247.84318252750137,
+      "joules": 7011.8384707874375,
+      "gpj": 0.003280166834393302,
+      "solver_gps": 0.815034257998322,
+      "peak_temp": 48.59,
+      "peak_mib": 7882,
+      "max_gap": 0.21141679999999852,
+      "samples": 171,
+      "candidates": 0,
+      "core_range": [
+        1920,
+        2010
+      ]
+    },
+    "2-fused": {
+      "seconds": 28.412623999999997,
+      "gps": 0.8094993267781252,
+      "watts": 247.08355324412392,
+      "joules": 7020.292094909272,
+      "gpj": 0.003276216956368287,
+      "solver_gps": 0.8111054126841567,
+      "peak_temp": 49.34,
+      "peak_mib": 7882,
+      "max_gap": 0.2009187499999996,
+      "samples": 173,
+      "candidates": 0,
+      "core_range": [
+        1995,
+        2010
+      ]
+    },
+    "2-direct": {
+      "seconds": 26.8519049,
+      "gps": 0.8565500319495024,
+      "watts": 246.63788392535216,
+      "joules": 6622.697003900795,
+      "gpj": 0.0034729053717017263,
+      "solver_gps": 0.8598549035973673,
+      "peak_temp": 49.88,
+      "peak_mib": 7882,
+      "max_gap": 0.21257099999999962,
+      "samples": 162,
+      "candidates": 0,
+      "core_range": [
+        1905,
+        2010
+      ]
+    },
+    "3-direct": {
+      "seconds": 26.860785399999997,
+      "gps": 0.8562668461660098,
+      "watts": 246.93670050164758,
+      "joules": 6632.913719558827,
+      "gpj": 0.0034675560353180338,
+      "solver_gps": 0.8585568982211668,
+      "peak_temp": 50.62,
+      "peak_mib": 7882,
+      "max_gap": 0.2162740000000003,
+      "samples": 162,
+      "candidates": 0,
+      "core_range": [
+        1965,
+        2010
+      ]
+    },
+    "3-fused": {
+      "seconds": 28.4172512,
+      "gps": 0.8093675154618756,
+      "watts": 249.2754347691139,
+      "joules": 7083.722647823123,
+      "gpj": 0.0032468803683424925,
+      "solver_gps": 0.8122961864989663,
+      "peak_temp": 50.94,
+      "peak_mib": 7882,
+      "max_gap": 0.21227030000000013,
+      "samples": 172,
+      "candidates": 0,
+      "core_range": [
+        1905,
+        1995
+      ]
+    }
+  },
+  "hardware": {
+    "gpu": "RTX 3080 12 GB",
+    "sm": "8.6",
+    "driver": "621.01",
+    "toolkit": "CUDA 13.5.37",
+    "os": "Windows",
+    "power_limit_w": 350,
+    "settings": "stock dynamic clocks; unchanged fan/limit"
+  },
+  "aggregate": {
+    "direct": {
+      "graphs": 69,
+      "seconds": 80.6537342,
+      "joules": 19784.555039167157,
+      "median_gps": 0.8562668461660098,
+      "gps": 0.8555090558968812,
+      "watts": 245.3024058390982,
+      "gpj": 0.003487568957876578
+    },
+    "fused": {
+      "graphs": 69,
+      "seconds": 85.1213069,
+      "joules": 21115.853213519833,
+      "median_gps": 0.8094993267781252,
+      "gps": 0.8106078549881852,
+      "watts": 248.06777506748824,
+      "gpj": 0.0032676870454764013
+    }
+  },
+  "selection": "opt-in only; regression in all three pairs; persistent default unchanged",
+  "completed_graphs_total": 168,
+  "matched_summaries": "All 28 nonce/work/survivor/pass/candidate summaries match in all six processes; zero candidates/limit hits.",
+  "binary_sha256": "0d3896384844a15b1eabcf1f4b90c5642d357e0791d8ab5f6ff1621461093a0b"
+}

@@ -65,6 +65,9 @@ public:
             offsets_=counts_+4ULL*plan_.buckets;
             groups_=offsets_+4ULL*(plan_.buckets+1);
             status_=groups_+4ULL*((plan_.buckets+255)/256);
+            next_counts_=plan_.fused_rebucket ? status_+8 : 0;
+            if (plan_.fused_rebucket && split_profile_)
+                throw Error(ErrorCode::invalid_request,"Fused rebucket does not support split diagnostics");
             // Measured regression: experimental two-bit path is opt-in only.
             locality_enabled_ = major == 8 && minor == 6 && std::getenv("TST_CUDA_LOCALITY_BITS");
             compaction_enabled_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_NO_COMPACTION");
@@ -86,7 +89,7 @@ public:
         timings_={};
         sync(); // drain before changing buffer interpretation or graph identity
         active_=false; filtering_=false; active_count_=0; side_=0; ids_=0; output_=0;
-        calls_={}; samples_={}; milliseconds_={}; sampling_=false; bucket_scattered_=false;
+        calls_={}; samples_={}; milliseconds_={}; sampling_=false; bucket_scattered_=false; histogram_ready_=false;
     }
     ExecutionTimings timings() const override { return timings_; }
     void generate(const c29s::Keys& input, std::uint32_t begin, std::uint32_t count) override {
@@ -102,6 +105,17 @@ public:
         locality_begin(begin);
         if (active_) { active_op(active_clear_, side_, begin, count); locality_end(0,begin,count); return; }
         if (bucketed()) {
+            // The prior filter already counted its survivors for this side.
+            // Swap only count arrays; offsets/groups/status retain fixed addresses.
+            // Same-stream ordering publishes the full histogram before the scan.
+            if (histogram_ready_) {
+                if (!begin) {
+                    std::swap(counts_,next_counts_);
+                    checked(cuMemsetD32Async(status_,0,2,stream_),"clear fused status");
+                }
+                if (begin+count==plan_.edges) histogram_ready_=false;
+                locality_end(0,begin,count); return;
+            }
             if (!begin) {
                 checked(cuMemsetD32Async(counts_,0,plan_.buckets,stream_),"clear bucket histogram");
                 checked(cuMemsetD32Async(status_,0,2,stream_),"clear bucket status");
@@ -156,6 +170,9 @@ public:
         }
         if (bucketed()) {
             if (split_profile_) { if (!begin) split_partition(side); return; }
+            if (next_counts_ && !begin)
+                checked(cuMemsetD32Async(next_counts_,0,plan_.buckets,stream_),"clear fused next histogram");
+            if (next_counts_ && begin+count==plan_.edges) histogram_ready_=true;
             // Solver chunks may be smaller than a node bucket. Assign each bucket
             // exactly once to the chunk containing its first node ID.
             unsigned first=(begin+4095)/4096;
@@ -235,7 +252,7 @@ public:
     }
 private:
     void endpoint_launch(unsigned side,unsigned first,unsigned blocks,unsigned stage) {
-        void* args[]={&w_.edges,&w_.alive,&w_.degrees,&nodes_,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first,&stage};
+        void* args[]={&w_.edges,&w_.alive,&w_.degrees,&nodes_,&counts_,&offsets_,&status_,&w_.counter,&plan_.edges,&side,&first,&stage,&next_counts_};
         checked(cuLaunchKernel(endpoint_filter_,blocks,1,1,256,1,1,0,stream_,args,nullptr),"endpoint bucket launch");
     }
     void split_partition(unsigned side) {
@@ -333,7 +350,8 @@ private:
     bool locality_enabled_ = false, compaction_enabled_ = false, active_ = false, filtering_ = false;
     unsigned threshold_shift_=4, active_count_=0, side_=0;
     Address ids_=0, output_=0;
-    bool bucket_scattered_=false;
+    bool bucket_scattered_=false, histogram_ready_=false;
+    CUdeviceptr next_counts_=0;
     bool split_profile_=false;
     Address nodes_=0, scatter_nodes_=0;
     Address counts_=0, offsets_=0, groups_=0, status_=0;

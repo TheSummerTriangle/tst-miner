@@ -115,7 +115,7 @@ __global__ void tst_bucket_filter(const Edge* edges, std::uint8_t* alive,
 // Diagnostic stages 1/2/3 split gather, count+classification, and alive filtering.
 __global__ void tst_bucket_endpoint(const Edge* edges, std::uint8_t* alive,
     const unsigned* ids, std::uint16_t* nodes, const unsigned* cursors, const unsigned* offsets,
-    unsigned* status, unsigned* removed, unsigned size, unsigned side, unsigned first, unsigned stage) {
+    unsigned* status, unsigned* removed, unsigned size, unsigned side, unsigned first, unsigned stage, unsigned* next_counts) {
     __shared__ unsigned degree[4096];
     __shared__ unsigned warp_removed[8];
     unsigned b=first+blockIdx.x, t=threadIdx.x;
@@ -147,6 +147,9 @@ __global__ void tst_bucket_endpoint(const Edge* edges, std::uint8_t* alive,
         const auto node=nodes[i];
         const bool keep=stage==3 ? (node&0x8000)!=0 : retain(degree[node&4095]);
         if (!keep) { alive[ids[i]]=0; ++local_removed; }
+        // Fuse next rebucket histogram preparation with the survivor decision.
+        // Original endpoints/IDs remain immutable; next histogram has no clipping.
+        else if (next_counts) atomicAdd(next_counts+(endpoint(edges[ids[i]],side^1)>>12),1u);
     }
     for (unsigned d=16;d;d/=2) local_removed+=__shfl_down_sync(0xffffffffu,local_removed,d);
     if (!(t&31)) warp_removed[t/32]=local_removed;
