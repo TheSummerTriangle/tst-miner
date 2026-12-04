@@ -356,3 +356,12 @@ selected optimization changes host launch geometry to one bounded trim pass per
 dispatch. `src/opencl/kernels.cl` remains byte-identical to accepted `7f1aaea`.
 No new source, opaque binary or dependency is imported; existing per-file grants
 and notices remain. [Measured evidence and limits](AMD-KERNEL-EFFICIENCY.md).
+
+## Phase 3C.5 pipeline utilization
+
+The retained change queues two bounded status checkpoints using original host
+orchestration and OpenCL buffer-copy/read APIs. Sixteen bytes of otherwise idle
+endpoint/tail storage hold status snapshots; no new device allocation or upstream
+implementation is imported. `src/opencl/kernels.cl` stays unchanged from accepted
+`6beffb1`. Existing per-file grants and notices remain. The event-driven prototype
+and retained staging choice are recorded in [pipeline evidence](AMD-PIPELINE.md).

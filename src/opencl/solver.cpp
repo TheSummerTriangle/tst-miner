@@ -50,6 +50,10 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
     if(options.early_trim && (!options.batched || options.trim_split_diagnostic))
         throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
+    if(options.pipeline && !options.kernel_efficiency)
+        throw std::invalid_argument("pipeline requires all accepted execution optimizations");
+    if(options.diagnostic_late_bucket_capacity && (!options.pipeline || options.diagnostic_late_bucket_capacity>17408))
+        throw std::invalid_argument("late bucket fault injection requires pipeline and bounded capacity");
     if(options.kernel_efficiency && (!options.batched || !options.early_trim || !options.hash_batch))
         throw std::invalid_argument("kernel efficiency requires batched early trimming and hash batching");
     if(options.hash_batch && (!options.batched || !options.early_trim))
@@ -85,6 +89,7 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots;
     // Recovery records 12C + labels 8C + heads 8C + links 16C + visited 2C.
     p.host_bytes=46ULL*p.capacity+limits.max_solutions*sizeof(solver::Candidate);
+    if(options.pipeline) p.host_bytes+=16; // two 8-byte host status snapshots
     return p;
 }
 constexpr auto nil = std::numeric_limits<std::uint32_t>::max();
@@ -185,13 +190,18 @@ struct Resources {
     solver::Statistics* stats=nullptr;
     bool optimized=false,profiling=false;
     ExecutionProfile profile;
-    struct Event {cl_event handle=nullptr;CommandKind kind=CommandKind::fill;};
+    struct Event {cl_event handle=nullptr;CommandKind kind=CommandKind::fill;std::uint64_t bytes=0;};
     std::array<Event,32> events{};unsigned event_count=0;
     cl_ulong first_start=0,last_end=0;
-    void track(cl_event event,CommandKind kind) {
+    // Snapshots live in idle device storage until one blocking paired read.
+    std::array<std::array<unsigned,2>,2> snapshots{};
+    const Buffer* snapshot_staging=nullptr;
+    unsigned snapshot_count=0;
+    void reset_snapshots() noexcept {snapshot_count=0;snapshot_staging=nullptr;}
+    void track(cl_event event,CommandKind kind,std::uint64_t bytes=0) {
         if(!event) return;
         if(event_count==events.size()) {record(clReleaseEvent(event));throw Error(ErrorCode::driver,"profiling event bound exceeded");}
-        events[event_count++]={event,kind};
+        events[event_count++]={event,kind,bytes};
     }
     void collect_events() {
         for(unsigned i=0;i<event_count;++i) {
@@ -204,7 +214,8 @@ struct Resources {
                 throw Error(ErrorCode::driver,"nonmonotonic in-order OpenCL event timestamps");
             auto& c=profile.commands[static_cast<unsigned>(e.kind)];
             const double duration=static_cast<double>(end-start)*1e-9;
-            ++c.commands;c.execution_seconds+=duration;c.maximum_seconds=std::max(c.maximum_seconds,duration);
+            ++c.commands;c.bytes+=e.bytes;c.idle_before_seconds+=last_end ? static_cast<double>(start-last_end)*1e-9 : 0;
+            c.execution_seconds+=duration;c.maximum_seconds=std::max(c.maximum_seconds,duration);
             c.queued_to_submit_seconds+=static_cast<double>(submit-queued)*1e-9;
             c.submit_to_start_seconds+=static_cast<double>(start-submit)*1e-9;
             profile.device_execution_seconds+=duration;
@@ -222,6 +233,7 @@ struct Resources {
     ~Resources() {close();}
     void close() noexcept {
         if(queue) record(clFinish(queue));
+        reset_snapshots();
         for(unsigned i=0;i<event_count;++i) if(events[i].handle) record(clReleaseEvent(events[i].handle));
         event_count=0;
         for(auto k:{generate,trim,gather,hash,recover,classify,filter}) if(k) record(clReleaseKernel(k));
@@ -299,7 +311,7 @@ struct Resources {
         Timer timer{profile.host_enqueue_seconds};cl_event event=nullptr;
         checked(clEnqueueFillBuffer(queue,mem(b),&value,4,offset,bytes ? static_cast<std::size_t>(bytes):
                     static_cast<std::size_t>(b.size()),0,nullptr,profiling ? &event : nullptr),"OpenCL fill");
-        ++profile.fill_commands;queue_dirty=true;track(event,CommandKind::fill);
+        ++profile.fill_commands;queue_dirty=true;track(event,CommandKind::fill,bytes ? bytes : b.size());
     }
     void sync() {
         if(optimized && !queue_dirty) return;
@@ -308,18 +320,41 @@ struct Resources {
         const auto duration=std::chrono::duration<double>(Clock::now()-start).count();
         stats->synchronization_seconds+=duration;profile.host_wait_seconds+=duration;
         profile.maximum_batch_wait_seconds=std::max(profile.maximum_batch_wait_seconds,duration);
-        collect_events();
+        collect_events();reset_snapshots();
     }
-    void read(const Buffer& buffer,void* dst,std::size_t bytes) {
+    void read(const Buffer& buffer,void* dst,std::size_t bytes,bool status_transfer=false) {
         auto start=Clock::now();cl_event event=nullptr;
         checked(clEnqueueReadBuffer(queue,mem(buffer),CL_TRUE,0,bytes,dst,0,nullptr,profiling ? &event : nullptr),"OpenCL read");
         const auto duration=std::chrono::duration<double>(Clock::now()-start).count();
-        stats->transfer_seconds+=duration;++stats->transfers;++profile.blocking_reads;
+        stats->transfer_seconds+=duration;++stats->transfers;++profile.blocking_reads;profile.read_bytes+=bytes;
+        if(status_transfer || mem(buffer)==mem(status)) {++profile.status_reads;profile.status_read_bytes+=bytes;profile.status_read_host_seconds+=duration;}
+        else profile.survivor_read_host_seconds+=duration;
         profile.host_wait_seconds+=duration;
         profile.maximum_batch_wait_seconds=std::max(profile.maximum_batch_wait_seconds,duration);
         queue_dirty=false;
         if(optimized) {pending=pending_bucket_groups=0;++stats->synchronizations;}
-        track(event,CommandKind::read);collect_events();
+        track(event,CommandKind::read,bytes);collect_events();
+    }
+    void snapshot_status(const Buffer& staging) {
+        if(snapshot_count==snapshots.size() || staging.size()<16 ||
+           (snapshot_staging && snapshot_staging!=&staging))
+            throw Error(ErrorCode::driver,"status staging bound/identity exceeded");
+        Timer timer{profile.host_enqueue_seconds};cl_event event=nullptr;
+        // The in-order copy captures status before a following pass resets its
+        // removed count. No host storage is borrowed by an asynchronous command.
+        checked(clEnqueueCopyBuffer(queue,mem(status),mem(staging),0,8*snapshot_count,8,
+                    0,nullptr,profiling ? &event : nullptr),"OpenCL status snapshot copy");
+        snapshot_staging=&staging;++snapshot_count;++profile.status_copies;
+        queue_dirty=true;track(event,CommandKind::status_copy,8);
+    }
+    unsigned complete_snapshots() {
+        if(!snapshot_count) throw Error(ErrorCode::driver,"no pending status snapshot");
+        const auto count=snapshot_count;
+        read(*snapshot_staging,snapshots.data(),8*count,true);++profile.pipeline_waits;
+        reset_snapshots();
+        for(unsigned i=0;i<count;++i) if(snapshots[i][0])
+            throw Error(ErrorCode::overflow,"OpenCL pipelined bucket, survivor or hash overflow; graph discarded");
+        cached_count=snapshots[count-1][1];return count;
     }
     unsigned check() {
         // A blocking in-order read already completes every earlier command. The
@@ -361,8 +396,8 @@ struct Resources {
         s.workspace_peak_bytes=p.device_bytes+p.host_bytes;
         const auto keys=c29s::derive_keys(job.pre_pow,job.nonce);
         unsigned live=p.edges;
-        // A merged dispatch covers exactly the existing eight-chunk checkpoint
-        // window. Complete it before enqueueing any subsequent hash dispatch.
+        // Each hash dispatch covers the accepted eight-chunk window. Pipeline
+        // execution may queue two guarded dispatches before its host checkpoint.
         const unsigned hash_chunk=opts.chunk_edges*(opts.hash_batch ? 8u : 1u);
         const unsigned bucket_chunk=optimized ? 8192u : 1024u;
         fill(ca,0);fill(cb,0);fill(status,0);
@@ -371,7 +406,10 @@ struct Resources {
                 unsigned count=std::min(hash_chunk,p.edges-first);
                 control.perform(count,[&] {
                     generated(generate,keys,first,count,false);
-                    if(opts.hash_batch) {check();control.check();} else batch(control);
+                    if(opts.pipeline) {
+                        snapshot_status(b[0]);
+                        if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
+                    } else if(opts.hash_batch) {check();control.check();} else batch(control);
                 });
                 s.edges_generated+=count;
             }
@@ -380,13 +418,18 @@ struct Resources {
         auto* src=&a;auto* dst=&b;auto* counts=&ca;auto* out_counts=&cb;
         unsigned in_cap=p.capacity_a,out_cap=p.capacity_b,side=0,stable=0;
         {Timer t{s.trimming_seconds};
+            Clock::time_point pair_start;double pair_kernel_start=0;
             for(unsigned pass=0;pass<2*opts.trim_rounds;++pass) {
                 const auto pass_start=Clock::now();
                 const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
+                const bool deferred=opts.pipeline && pass>=8 && tail.size()>=16;
+                if(deferred && !snapshot_count) {pair_start=pass_start;pair_kernel_start=kernel_start;}
+                if(pass==8 && opts.diagnostic_late_bucket_capacity)
+                    out_cap=std::min(out_cap,opts.diagnostic_late_bucket_capacity);
                 control.check();fill(*out_counts,0);fill(status,0,4,4);
                 const bool split=opts.trim_split_diagnostic && pass<8;
-                // Full-pass execution admits at most 32768 buckets (graph bits<=29),
-                // then checks overflow and cancellation before another pass.
+                // A full pass contains at most 32768 buckets. Pipeline keeps
+                // the first eight passes single and pairs later checked passes.
                 const unsigned trim_chunk=opts.kernel_efficiency ? p.buckets :
                     split ? std::min(512u,p.slots/1024) : bucket_chunk;
                 if(!trim_chunk) throw Error(ErrorCode::invalid_request,"diagnostic scratch too small");
@@ -406,19 +449,39 @@ struct Resources {
                                  plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
                                  mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
                             launch(trim,256ULL*groups,CommandKind::trimming);
+                            if(deferred) snapshot_status(tail);
                             if(first==0 && opts.trim_dispatch_observer) opts.trim_dispatch_observer(pass);
-                            batch(control);
+                            if(!deferred) batch(control);
                         }
                     });
                 }
-                unsigned removed=check();control.check();
-                if(removed>live) throw Error(ErrorCode::driver,"OpenCL removed population mismatch");
-                live-=removed;stable=removed ? 0 : stable+1;
-                std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;++s.trim_passes;
-                if(profiling) profile.trim_passes.push_back({pass,live,
-                    std::chrono::duration<double>(Clock::now()-pass_start).count(),
-                    profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-kernel_start});
-                if(stable==2 || !live) break;
+                if(deferred) {
+                    // The next pass depends only on these in-order GPU buffers,
+                    // not on CPU population/stability bookkeeping.
+                    std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;
+                    if(snapshot_count<2 && pass+1<2*opts.trim_rounds) continue;
+                    const auto completed=complete_snapshots();control.check();
+                    // Consume every executed pass in order, even if an earlier
+                    // snapshot reaches zero/stability. The queued pass is safe
+                    // and must be reflected in the selected buffers/population.
+                    for(unsigned i=0;i<completed;++i) {
+                        const auto removed=snapshots[i][1];
+                        if(removed>live) throw Error(ErrorCode::driver,"OpenCL async removed population mismatch");
+                        live-=removed;stable=removed ? 0 : stable+1;++s.trim_passes;
+                    }
+                    if(profiling) profile.trim_passes.push_back({pass,live,
+                        std::chrono::duration<double>(Clock::now()-pair_start).count(),
+                        profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-pair_kernel_start,completed});
+                } else {
+                    unsigned removed=check();control.check();
+                    if(removed>live) throw Error(ErrorCode::driver,"OpenCL removed population mismatch");
+                    live-=removed;stable=removed ? 0 : stable+1;
+                    std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;++s.trim_passes;
+                    if(profiling) profile.trim_passes.push_back({pass,live,
+                        std::chrono::duration<double>(Clock::now()-pass_start).count(),
+                        profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-kernel_start});
+                }
+                if(stable>=2 || !live) break;
             }
         }
         s.survivors=live;
@@ -442,7 +505,10 @@ struct Resources {
                     unsigned count=std::min(hash_chunk,p.edges-first);
                     control.perform(count,[&] {
                         generated(recover,keys,first,count,true);
-                        if(opts.hash_batch) {check();control.check();} else batch(control);
+                        if(opts.pipeline) {
+                            snapshot_status(b[0]);
+                            if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
+                        } else if(opts.hash_batch) {check();control.check();} else batch(control);
                     });
                 }
                 if(check()!=live) throw Error(ErrorCode::driver,"OpenCL recovered population mismatch");

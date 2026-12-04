@@ -151,3 +151,10 @@ read-only clock/busy sampling and records unsuccessful kernel experiments. Its
 selected full-pass trim dispatch raises the checked bucket work window from
 8,192 to at most 32,768; densest-pass cancellation and maximum checkpoint waits
 are validated explicitly. Power and clock settings are unchanged.
+
+The [Phase 3C.5 pipeline receipt](AMD-PIPELINE.md) attributes event-timeline gaps
+by command kind and distinguishes API read payload from physical PCIe counters.
+Its selected two-entry status pipeline pairs generation/recovery checkpoints and
+trim passes after the first eight; expanded work windows, partial-pair unwind,
+exact reuse and paired stability are explicitly validated. Profiling remains
+separate from three alternating unprofiled benchmark pairs.

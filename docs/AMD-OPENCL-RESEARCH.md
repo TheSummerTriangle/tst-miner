@@ -165,3 +165,8 @@ memory layouts and actual clocks. The retained
 [kernel-efficiency change](AMD-KERNEL-EFFICIENCY.md) changes trim dispatch geometry
 rather than kernel arithmetic, with an explicitly enlarged cancellation work
 window and the existing independent thermal protection.
+
+Phase 3C.5 profiles queue gaps, status/record transfer payloads and CPU recovery.
+The opt-in [paired status pipeline](AMD-PIPELINE.md) retains all accepted control
+flags, reuses idle storage, and validates queued overflow/cancellation before
+publishing output. Kernel source and device allocations remain unchanged.

@@ -219,3 +219,11 @@ removed; `src/opencl/kernels.cl` is unchanged from `7f1aaea`. API, CLI, focused
 test and read-only telemetry additions are original GPL-3.0-or-later project
 code. No new upstream file or dependency is admitted or imported; existing
 license elections and notices remain. [Execution receipt](../docs/AMD-KERNEL-EFFICIENCY.md).
+
+## Phase 3C.5 AMD pipeline utilization
+
+`src/opencl/solver.cpp`, API/CLI diagnostics, tests and benchmark glue add original
+GPL-3.0-or-later host scheduling and profiling code. Bounded device-side status
+copies use existing buffers and standard OpenCL APIs; no upstream source,
+dependency or binary is imported. Kernel source and the admitted GPL alternative
+remain unchanged. [Pipeline receipt](../docs/AMD-PIPELINE.md).
