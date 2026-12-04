@@ -26,7 +26,7 @@
 - Bind node RPC, control APIs and pool services to localhost by default. LAN
   access is opt-in to a selected interface with worker access controls; never
   silently open a firewall, enable UPnP or expose an administration endpoint.
-- GPU discovery and monitoring are read-only. Phase 3B explicitly authorizes
+- GPU discovery and monitoring are read-only. Phase 3C.1 explicitly authorizes
   bounded provisional offline solver execution on the PCI-identified Vega 64,
   including kernel development; no live mining is authorized.
   Clock, voltage, fan and power-limit changes need
@@ -63,24 +63,25 @@
 
 ## Current checkpoint
 
-Phase 3B complete on phase3b/opencl-solver, based on phase3a/opencl-amd 7428288.
-Functional AMD OpenCL Cuckaroo29s solver: compact sharded endpoint buckets,
-LDS two-plane leaf peeling, persistent resources, batched dispatch, checked
-capacity and deferred original-ID recovery, bounded CPU 32-cycle search and
-independent proof verification. Native execution requires verified PCI identity;
-Frontier Edition is prohibited. Target: dedicated Vega 64, 56 CU, 8 GiB.
-79 reduced native assertions cover CPU survivor/proof parity, 15/16-bit sharding,
-cold/warm cancellation, reuse, work bounds and fail-closed overflow.
-One bounded 29-bit seed-0 nonce-41 graph completed: 132,054 survivors, retained
-known synthetic proof accepted by the unchanged official Swap verifier.
-7.782739 s including startup (0.128489 graphs/s), generation 1.478882 s,
-trimming 5.478868 s, deferred recovery 0.533183 s, CPU recovery 0.102179 s.
-Sampled VRAM peak 7,889,776,640 bytes; device payload 7,792,230,408 bytes.
-Next measured bottleneck is trimming; no individual-kernel attribution measured.
-PPT sensor is not established board power; no board/wall graphs/J claim.
-Historical mainnet fixture gate remains OPEN. See docs/AMD-OPENCL-RESEARCH.md
-and benchmarks/phase3b-opencl-solver.json for provenance, dependencies, checks
-and limits. Offline native execution was explicitly authorized for this phase.
-No live mining, Frontier kernels, inference restart, NVIDIA worktree changes,
-hardware controls, infrastructure changes or main merge. Commit, push and stop;
-no further optimization or broad benchmarking authorized by this checkpoint.
+Phase 3C.1 complete on phase3c/opencl-batching from accepted a179ce0.
+Original AMD path remains default control; --batched opts into 8192-bucket
+dispatches and completion by blocking in-order status reads. --profile exposes
+OpenCL event timings; no kernel or device-buffer layout changes. Queue work
+bound remains 8192 buckets or eight generation/recovery chunks per checkpoint.
+80 optimized reduced native assertions, 32 full control capture assertions and
+41 full optimized comparison/cancel/reuse assertions pass. Exact 132,054 nonce-41
+survivors agree and official Swap accepts the known proof. Trim cancellation
+returned in 0.165027 s and subsequent reuse preserves exact survivors/proofs.
+Three alternating pairs (one warmup + two measured graphs per arm): median
+control/optimized 0.149436 / 0.180987 graphs/s (+21.11%), graph 6.691849 /
+5.525265 s, trimming 5.374488 / 4.283386 s. All pairs improve. Kernel dispatches
+5153 / 1541; clFinish 777 / 0; blocking reads 777 / 646. Device payload remains
+7,792,230,408 bytes and sampled peak VRAM is identical at 7,891,877,888 bytes.
+Next measured bottleneck: GPU trimming, concentrated in the first 32 passes.
+PPT increased; it is not established total board power. No energy-efficiency
+claim. Three native-build and five disabled-build OpenCL CTest checks pass.
+See docs/AMD-OPENCL-BATCHING.md and benchmarks/phase3c-opencl-batching.json.
+Historical mainnet fixture gate remains OPEN. No live mining, Frontier kernels,
+inference restart, hardware controls, NVIDIA worktree or infrastructure changes,
+remote internet access, new packages or main merge. Commit, push and stop;
+no further optimization or benchmark campaign authorized by this checkpoint.

@@ -26,7 +26,7 @@ void help() {
     std::cout << "Usage: tst-opencl-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] --pci-bus DDDD:BB:DD.F [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--graphs N] [--stop-after-proof]\n"
+                 "  [--graphs N] [--stop-after-proof] [--profile] [--batched]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network.\n"
@@ -42,9 +42,15 @@ int main(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool run = false, plan_only = false, full = false, stop_after_proof = false;
         std::string pci_bus;
+        bool profile=false,batched=false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
+            if(name=="--profile" || name=="--batched") {
+                auto& flag=name=="--profile" ? profile : batched;
+                if(flag) throw std::invalid_argument("duplicate execution flag");
+                flag=true;continue;
+            }
             if(name=="--pci-bus") {
                 if(!pci_bus.empty() || ++i==argc) throw std::invalid_argument("missing or duplicate PCI identity");
                 pci_bus=argv[i];continue;
@@ -96,6 +102,9 @@ int main(int argc, char** argv) {
 
         opencl::SolverOptions opts;
         opts.ordinal = device;
+        opts.profiling=profile;opts.batched=batched;
+        opencl::ExecutionProfile execution;
+        opts.profile_observer=[&](const auto& p){execution=p;};
         opts.pci_bus_id = pci_bus;
         opts.trim_rounds = trim_rounds;
         opts.survivor_capacity = survivor_capacity;
@@ -146,7 +155,7 @@ int main(int argc, char** argv) {
             timer.request_stop();timer_cv.notify_all();timer.join();
 
             const auto& s = result.statistics;
-            std::cout << "nonce=" << nonce
+            std::cout << std::fixed << std::setprecision(6) << "nonce=" << nonce
                       << " status=" << solver::describe(result.status)
                       << " graphs_started=" << s.graphs_started
                       << " graphs_completed=" << s.graphs_completed
@@ -161,8 +170,43 @@ int main(int argc, char** argv) {
                       << " allocation_s=" << s.allocation_seconds
                       << " initialization_s=" << s.initialization_seconds
                       << " synchronizations=" << s.synchronizations
+                      << " batched=" << batched
+                      << " kernel_dispatches=" << execution.kernel_dispatches
+                      << " finish_calls=" << execution.finish_calls
+                      << " blocking_reads=" << execution.blocking_reads
+                      << " host_wait_s=" << execution.host_wait_seconds
+                      << " maximum_batch_wait_s=" << execution.maximum_batch_wait_seconds
                       << " solutions=" << result.candidates.size()
                       << " elapsed=" << std::fixed << std::setprecision(6) << s.elapsed_seconds << "s\n";
+
+            if(profile) {
+                static constexpr const char* names[]={"generate","trim","gather","hash","recover","fill","read"};
+                std::cout << "profile nonce=" << nonce << " batched=" << batched
+                          << " kernel_dispatches=" << execution.kernel_dispatches
+                          << " fill_commands=" << execution.fill_commands
+                          << " blocking_reads=" << execution.blocking_reads
+                          << " finish_calls=" << execution.finish_calls
+                          << " host_enqueue_s=" << execution.host_enqueue_seconds
+                          << " host_argument_s=" << execution.host_argument_seconds
+                          << " host_wait_s=" << execution.host_wait_seconds
+                          << " device_busy_s=" << execution.device_execution_seconds
+                          << " device_span_s=" << execution.device_span_seconds
+                          << " device_idle_gap_s=" << execution.device_idle_gap_seconds
+                          << " maximum_batch_wait_s=" << execution.maximum_batch_wait_seconds;
+                for(unsigned j=0;j<execution.commands.size();++j) {
+                    const auto& c=execution.commands[j];
+                    std::cout << ' ' << names[j] << "_commands=" << c.commands
+                              << ' ' << names[j] << "_device_s=" << c.execution_seconds
+                              << ' ' << names[j] << "_max_s=" << c.maximum_seconds
+                              << ' ' << names[j] << "_queued_submit_sum_s=" << c.queued_to_submit_seconds
+                              << ' ' << names[j] << "_submit_start_sum_s=" << c.submit_to_start_seconds;
+                }
+                std::cout << '\n';
+                for(const auto& pass:execution.trim_passes)
+                    std::cout << "trim_profile nonce=" << nonce << " pass=" << pass.pass
+                              << " survivors=" << pass.survivors << " wall_s=" << pass.wall_seconds
+                              << " kernel_s=" << pass.kernel_seconds << '\n';
+            }
 
             for (const auto& c : result.candidates) {
                 if (edge_bits == 29) {

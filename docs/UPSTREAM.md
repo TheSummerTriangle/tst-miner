@@ -322,3 +322,9 @@ No reference-miner controller, unclear NicolasFlamel1 file, opaque kernel or new
 upstream dependency is imported. Runtime compilation uses the installed OpenCL
 driver. Detection alone does not establish native support; the historical mainnet
 fixture gate stays open.
+
+Phase 3C.1 changes only original AMD host execution/profiling glue around the
+existing admitted algorithm; no additional upstream source or dependency is
+imported. The [batching receipt](AMD-OPENCL-BATCHING.md) separates event diagnostics
+from matched performance measurements. Existing per-file grants/notices and the
+historical mainnet fixture gate remain unchanged.

@@ -148,3 +148,6 @@ No efficiency claim is made from this sensor. See the
 This receipt does not attribute that total to an individual kernel or memory
 operation. Generation is next at 1.479 s. No additional optimization or broad
 benchmark campaign was performed after functional qualification.
+
+Phase 3C.1 retains this implementation as control and adds opt-in host execution
+batching plus event profiling. See [matched execution measurements](AMD-OPENCL-BATCHING.md).

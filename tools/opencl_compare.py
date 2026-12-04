@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 TST Miner contributors
+"""Explicit offline comparison: three alternating control/batched steady-state pairs.
+
+Each arm runs nonce 40 as warmup, then measures nonces 41/42 using persistent
+resources. Event profiling is disabled to avoid timing its instrumentation cost.
+The existing supervisor enforces identity, thermal and duration limits per arm.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+
+def fields(line):
+    result = {}
+    for token in line.split():
+        key, _, value = token.partition('=')
+        if not value:
+            continue
+        try:
+            result[key] = float(value.removesuffix('s')) if any(c in value for c in '.e') or key == 'elapsed' else int(value)
+        except ValueError:
+            result[key] = value
+    return result
+
+
+def wait_for_vram(pci_bus):
+    """Wait for deferred driver reclamation; never relax the solver's reserve."""
+    root=Path('/sys/bus/pci/devices')/pci_bus
+    if root.parent!=Path('/sys/bus/pci/devices'):
+        raise ValueError('invalid PCI identity')
+    start=time.monotonic()
+    while time.monotonic()-start<10:
+        total=int((root/'mem_info_vram_total').read_text())
+        used=int((root/'mem_info_vram_used').read_text())
+        if total-used>=7792230408+536870912:
+            return time.monotonic()-start
+        time.sleep(0.1)
+    raise RuntimeError('target VRAM has not reclaimed enough space within 10 seconds')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', action='store_true', required=True)
+    parser.add_argument('--pci-bus', required=True)
+    parser.add_argument('--solver', default='build/tst-opencl-solve')
+    parser.add_argument('--supervisor', default='tools/opencl_supervise.py')
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--resume', action='store_true')
+    args = parser.parse_args()
+    output = Path(args.output)
+    if output.exists() and not args.resume:
+        parser.error('output already exists; use --resume to preserve completed arms')
+    receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
+                   binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
+                   sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+    if args.resume:
+        previous=json.loads(output.read_text())
+        if any(previous[key]!=receipt[key] for key in ('binary_sha256','event_profiling','sequence','warmup_nonces','measured_nonces')):
+            parser.error('resume configuration/binary mismatch')
+        receipt=previous
+    for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
+        if pair_index<=len(receipt['pairs']):
+            pair=receipt['pairs'][pair_index-1]
+            if pair['order']!=list(order):
+                parser.error('resume pair order mismatch')
+        else:
+            pair = dict(pair=pair_index, order=order, arms=[])
+            receipt['pairs'].append(pair)
+        for mode in order:
+            existing=next((arm for arm in pair['arms'] if arm['mode']==mode),None)
+            if existing is not None:
+                if 'graphs_per_second' not in existing:
+                    parser.error('incomplete arm requires review before resuming')
+                print(f'pair={pair_index} mode={mode} resumed_completed_arm=True',flush=True)
+                continue
+            command = [sys.executable, args.supervisor, '--pci-bus', args.pci_bus, '--seconds', '90', '--',
+                       args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29', '--allow-full-size',
+                       '--memory-bytes', '8589934592', '--work-steps', '1099511627776', '--max-solutions', '64',
+                       '--timeout-ms', '80000', '--graphs', '3', '--nonce', '40']
+            if mode == 'batched':
+                command.append('--batched')
+            reclaim_wait=wait_for_vram(args.pci_bus)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=110)
+            graphs, telemetry = [], None
+            for line in result.stdout.splitlines():
+                if line.startswith('nonce='):
+                    graphs.append(fields(line))
+                elif line.startswith('{'):
+                    telemetry = json.loads(line)
+            arm = dict(mode=mode, reclaim_wait_seconds=reclaim_wait, exit_code=result.returncode, graphs=graphs, telemetry=telemetry)
+            pair['arms'].append(arm)
+            valid = (result.returncode == 0 and len(graphs) == 3 and telemetry is not None
+                     and telemetry['exit_code'] == 0 and telemetry['stop_reason'] is None
+                     and [g['nonce'] for g in graphs] == [40, 41, 42]
+                     and all(g['status'] == 'complete' and g['graphs_completed'] == 1 for g in graphs)
+                     and all(g['resources_reused'] == 1 for g in graphs[1:])
+                     and 'proof nonce=41 verify=valid' in result.stdout)
+            if valid:
+                seconds = sum(g['elapsed'] for g in graphs[1:])
+                arm.update(graphs_per_second=2 / seconds, mean_graph_seconds=seconds / 2,
+                           mean_trimming_seconds=statistics.fmean(g['trimming_s'] for g in graphs[1:]))
+            else:
+                arm['failure_output'] = result.stdout + result.stderr
+            output.write_text(json.dumps(receipt, indent=2) + '\n')
+            if not valid:
+                raise RuntimeError(f'pair {pair_index} {mode} failed; incomplete result retained')
+            print(f'pair={pair_index} mode={mode} graphs_per_second={arm["graphs_per_second"]:.6f} '
+                  f'trimming_seconds={arm["mean_trimming_seconds"]:.6f} '
+                  f'peak_vram_bytes={telemetry["peak_vram_bytes"]}', flush=True)
+        values = {arm['mode']: arm for arm in pair['arms']}
+        pair['throughput_change_percent'] = 100 * (values['batched']['graphs_per_second'] / values['control']['graphs_per_second'] - 1)
+        output.write_text(json.dumps(receipt, indent=2) + '\n')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

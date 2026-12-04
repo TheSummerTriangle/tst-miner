@@ -17,6 +17,7 @@
 
 namespace {
 unsigned checks = 0;
+bool batched_mode=false,profile_mode=false;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
@@ -32,6 +33,8 @@ void host_only() {
     check(gpu.name() == std::string_view("opencl-cuckaroo29s"), "solver name");
     const auto small = gpu.memory_required({10}, {});
     const auto full = gpu.memory_required({29}, {});
+    opencl::SolverOptions optimized;optimized.batched=true;optimized.profiling=true;
+    check(opencl::OpenClSolver(optimized).memory_required({29},{})==full,"batching/profiling must not add device buffers");
     check(small > 0 && small < 8ULL * 1024 * 1024, "reduced memory bound");
     check(full > small && full < 7680ULL * 1024 * 1024, "29-bit memory must fit 7.5 GiB");
     for (unsigned bits : {0u, 5u, 30u, 64u})
@@ -140,7 +143,7 @@ void native_reduced(const std::string& pci) {
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
     for (unsigned bits : {10u, 12u}) {
         std::vector<opencl::Survivor> observed;
-        opencl::SolverOptions options; options.pci_bus_id = pci; options.trim_rounds = 8;
+        opencl::SolverOptions options; options.batched=batched_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
             observed.assign(records.begin(), records.end());
         };
@@ -182,7 +185,7 @@ void native_reduced(const std::string& pci) {
         check(bounded.status == solver::Status::work_limit && bounded.candidates.empty(), "native work bound");
         check(gpu.release_resources() >= 0, "native resource release");
     }
-    opencl::SolverOptions tiny; tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
+    opencl::SolverOptions tiny; tiny.batched=batched_mode;tiny.profiling=profile_mode;tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
     opencl::OpenClSolver overflowing(tiny);
     bool rejected = false;
     try { (void)bounded_solve(overflowing, solver::synthetic_job(0, 18, {10}), limits); }
@@ -195,7 +198,7 @@ void native_shards_and_cancellation(const std::string& pci) {
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
     // 15 bits crosses two endpoint shards; 16 bits exercises all four.
     for (unsigned bits : {15u, 16u}) {
-        opencl::SolverOptions options; options.pci_bus_id = pci; options.trim_rounds = 8;
+        opencl::SolverOptions options; options.batched=batched_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.chunk_edges = 64;
         std::vector<opencl::Survivor> observed;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
@@ -240,7 +243,7 @@ void native_shards_and_cancellation(const std::string& pci) {
 
 void native_full(const std::string& pci, const Fixture& positive) {
     using namespace tst;
-    opencl::SolverOptions options; options.pci_bus_id = pci;
+    opencl::SolverOptions options; options.batched=batched_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
     opencl::OpenClSolver gpu(options);
     const auto job = solver::synthetic_job(0, 41, {29});
     check(job.pre_pow == positive.pre_pow && job.nonce == positive.nonce, "full fixture identity");
@@ -264,22 +267,96 @@ void native_full(const std::string& pci, const Fixture& positive) {
               << " host_payload_bytes=" << s.host_payload_bytes
               << " device_payload_bytes=" << s.device_payload_bytes << '\n';
 }
+void compare_full(const std::string& pci,const Fixture& positive,const std::string& capture,const std::string& compare) {
+    using namespace tst;
+    const auto job=solver::synthetic_job(0,41,{29});
+    const solver::Limits limits{8ULL*1024*1024*1024,1ULL<<40,64};
+    std::vector<opencl::Survivor> reference;
+    std::vector<c29s::Proof> reference_proofs;
+    if(!compare.empty()) {
+        std::ifstream file(compare,std::ios::binary);reference.resize(132054);
+        file.read(reinterpret_cast<char*>(reference.data()),static_cast<std::streamsize>(reference.size()*sizeof(opencl::Survivor)));
+        check(file && file.peek()==std::char_traits<char>::eof(),"invalid saved control survivor records");
+    }
+    const bool batched=!compare.empty();
+    {
+        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=batched;options.profiling=true;
+        opencl::ExecutionProfile profile;
+        options.profile_observer=[&](const auto& p){profile=p;};
+        options.survivor_observer=[&](std::span<const opencl::Survivor> records) {
+            if(!batched) reference.assign(records.begin(),records.end());
+            else check(std::equal(records.begin(),records.end(),reference.begin(),reference.end()),"full exact survivor mismatch");
+        };
+        opencl::OpenClSolver gpu(options);
+        const auto result=bounded_solve(gpu,job,limits);
+        check(result.status==solver::Status::complete && result.statistics.survivors==132054,"full graph incomplete/population mismatch");
+        const auto recovered=proofs(result);
+        check(std::find(recovered.begin(),recovered.end(),positive.proof)!=recovered.end(),"known nonce-41 proof missing");
+        for(const auto& c:result.candidates) {
+            c29s::Hash hash{};check(oracle::verify(job.pre_pow,job.nonce,c.edges,hash)==0,"official Swap oracle rejected proof");
+        }
+        check(profile.event_profiling && profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands>0,"trim events missing");
+        check(profile.device_execution_seconds>0 && profile.device_idle_gap_seconds>=0,"invalid event timing");
+        if(!batched) {
+            std::ofstream file(capture,std::ios::binary);
+            file.write(reinterpret_cast<const char*>(reference.data()),static_cast<std::streamsize>(reference.size()*sizeof(opencl::Survivor)));
+            check(static_cast<bool>(file),"failed to save control survivors");
+        } else {
+            reference_proofs={positive.proof};
+            check(recovered==reference_proofs,"full proof set mismatch");
+            check(profile.kernel_dispatches==1541 && profile.finish_calls==0,"batching failed to reduce dispatch/finish calls");
+            std::vector<bool> occupied(32768);
+            for(const auto& e:reference) occupied[e.u>>14]=true;
+            std::cout<<"final_empty_buckets="<<std::count(occupied.begin(),occupied.end(),false)<<" total_buckets=32768\n";
+            // Request during the first heavy trim pass of an already warm workspace.
+            // The queued bucket work bound is unchanged at 8192 groups/checkpoint.
+            std::stop_source cancellation;
+            std::chrono::steady_clock::time_point request;
+            std::jthread timer([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+                request=std::chrono::steady_clock::now();cancellation.request_stop();
+            });
+            const auto stopped=gpu.solve(job,limits,cancellation.get_token());
+            const auto returned=std::chrono::steady_clock::now();timer.join();
+            const auto latency=std::chrono::duration<double>(returned-request).count();
+            check(stopped.status==solver::Status::cancelled && !stopped.statistics.graphs_completed,"full in-flight cancellation failed");
+            check(profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands>0,"cancellation did not exercise trimming");
+            check(latency>=0 && latency<1.0,"full cancellation exceeded 1-second validation bound");
+            std::cout<<std::fixed<<std::setprecision(6)<<"trim_cancel_latency_seconds="<<latency
+                     <<" maximum_batch_wait_seconds="<<profile.maximum_batch_wait_seconds<<'\n';
+            const auto again=bounded_solve(gpu,job,limits);
+            check(again.status==solver::Status::complete && again.statistics.resources_reused,"full cancelled workspace did not recover");
+            check(proofs(again)==reference_proofs,"proof set contaminated by cancellation");
+        }
+        check(gpu.release_resources()>=0,"full cleanup failed");
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
     try {
-        std::string pci; bool full = false;
+        std::string pci,capture_file,compare_file; bool full = false,compare=false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
-            if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
+            if((arg=="--capture-survivors" || arg=="--compare-survivors") && i+1<argc) {
+                auto& path=arg=="--capture-survivors" ? capture_file : compare_file;
+                if(!path.empty()) throw std::invalid_argument("duplicate survivor file");
+                path=argv[++i];compare=true;
+            }
+            else if(arg=="--batched" && !batched_mode) batched_mode=true;
+            else if(arg=="--profile" && !profile_mode) profile_mode=true;
+            else if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
             else if (arg == "--full" && !full) full = true;
-            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--full]]");
+            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
         }
-        if (full && pci.empty()) throw std::invalid_argument("--full requires --native PCI-BDF");
+        if(compare && (capture_file.empty()==compare_file.empty())) throw std::invalid_argument("select one survivor file mode");
+        if ((full || compare) && pci.empty()) throw std::invalid_argument("--full requires --native PCI-BDF");
         host_only();
         const auto positive = fixture();
-        if (!pci.empty() && !full) { native_reduced(pci); native_shards_and_cancellation(pci); }
+        if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); }
         if (full) native_full(pci, positive);
+        if(compare) compare_full(pci,positive,capture_file,compare_file);
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n'; return 1;
     }

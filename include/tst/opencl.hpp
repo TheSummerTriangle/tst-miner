@@ -3,11 +3,13 @@
 #pragma once
 #include "tst/solver.hpp"
 #include <atomic>
+#include <array>
 #include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <span>
+#include <vector>
 
 namespace tst::opencl {
 
@@ -122,6 +124,27 @@ struct Survivor {
 };
 static_assert(sizeof(Survivor) == 12);
 
+// In-order queue event durations. Host wait overlaps device execution; do not add them.
+enum class CommandKind : unsigned { generation, trimming, gather, hash, recovery, fill, read, count };
+struct CommandProfile {
+    std::uint64_t commands = 0;
+    double execution_seconds = 0, maximum_seconds = 0;
+    double queued_to_submit_seconds = 0, submit_to_start_seconds = 0;
+};
+struct TrimProfile {
+    unsigned pass = 0, survivors = 0;
+    double wall_seconds = 0, kernel_seconds = 0;
+};
+struct ExecutionProfile {
+    bool event_profiling = false;
+    std::uint64_t kernel_dispatches = 0, fill_commands = 0, blocking_reads = 0, finish_calls = 0;
+    double host_enqueue_seconds = 0, host_argument_seconds = 0, host_wait_seconds = 0;
+    double device_execution_seconds = 0, device_span_seconds = 0, device_idle_gap_seconds = 0;
+    double maximum_batch_wait_seconds = 0;
+    std::array<CommandProfile,static_cast<unsigned>(CommandKind::count)> commands{};
+    std::vector<TrimProfile> trim_passes;
+};
+
 struct SolverOptions {
     int ordinal = 0;
     std::string pci_bus_id; // mandatory native execution identity, never enumeration order alone
@@ -130,6 +153,9 @@ struct SolverOptions {
     unsigned trim_rounds = 64;
     std::uint32_t survivor_capacity = 262144;
     bool reuse_resources = true;
+    bool batched = false; // opt-in Phase 3C.1 execution; original path is control
+    bool profiling = false; // optional event timestamps, no additional device buffers
+    std::function<void(const ExecutionProfile&)> profile_observer;
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
 };
 

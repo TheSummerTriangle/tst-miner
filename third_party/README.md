@@ -181,3 +181,12 @@ source is embedded at configure time and compiled by the installed driver;
 headers/runtime are user-installed, not bundled. Native backend/CLI/build/test
 code is original project code. No NicolasFlamel1, GGM3 or license-gated source is
 admitted by the earlier AMD research notes.
+
+## Phase 3C.1 AMD execution batching
+
+`src/opencl/solver.cpp` adds original event profiling and host dispatch/completion
+orchestration around the already admitted kernels and CPU recovery. No upstream
+source, dependency, binary or license election changes; Phase 3B's per-file grant
+and notices remain. `src/opencl/kernels.cl` is unchanged. The CLI, profiling API,
+tests and `tools/opencl_compare.py` are original project glue. See
+[AMD execution receipt](../docs/AMD-OPENCL-BATCHING.md).

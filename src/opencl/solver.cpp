@@ -159,14 +159,50 @@ struct Resources {
     cl_command_queue queue=nullptr;
     cl_program program=nullptr;
     cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
-    unsigned pending=0;
+    unsigned pending=0,pending_bucket_groups=0,cached_count=0;
+    bool queue_dirty=false;
     solver::Statistics* stats=nullptr;
+    bool optimized=false,profiling=false;
+    ExecutionProfile profile;
+    struct Event {cl_event handle=nullptr;CommandKind kind=CommandKind::fill;};
+    std::array<Event,32> events{};unsigned event_count=0;
+    cl_ulong first_start=0,last_end=0;
+    void track(cl_event event,CommandKind kind) {
+        if(!event) return;
+        if(event_count==events.size()) {record(clReleaseEvent(event));throw Error(ErrorCode::driver,"profiling event bound exceeded");}
+        events[event_count++]={event,kind};
+    }
+    void collect_events() {
+        for(unsigned i=0;i<event_count;++i) {
+            const auto& e=events[i];cl_ulong queued=0,submit=0,start=0,end=0;
+            checked(clGetEventProfilingInfo(e.handle,CL_PROFILING_COMMAND_QUEUED,sizeof(queued),&queued,nullptr),"event queued");
+            checked(clGetEventProfilingInfo(e.handle,CL_PROFILING_COMMAND_SUBMIT,sizeof(submit),&submit,nullptr),"event submit");
+            checked(clGetEventProfilingInfo(e.handle,CL_PROFILING_COMMAND_START,sizeof(start),&start,nullptr),"event start");
+            checked(clGetEventProfilingInfo(e.handle,CL_PROFILING_COMMAND_END,sizeof(end),&end,nullptr),"event end");
+            if(queued>submit || submit>start || start>end || (last_end && start<last_end))
+                throw Error(ErrorCode::driver,"nonmonotonic in-order OpenCL event timestamps");
+            auto& c=profile.commands[static_cast<unsigned>(e.kind)];
+            const double duration=static_cast<double>(end-start)*1e-9;
+            ++c.commands;c.execution_seconds+=duration;c.maximum_seconds=std::max(c.maximum_seconds,duration);
+            c.queued_to_submit_seconds+=static_cast<double>(submit-queued)*1e-9;
+            c.submit_to_start_seconds+=static_cast<double>(start-submit)*1e-9;
+            profile.device_execution_seconds+=duration;
+            if(!first_start) first_start=start;
+            last_end=end;
+            record(clReleaseEvent(e.handle));events[i].handle=nullptr;
+        }
+        event_count=0;
+        profile.device_span_seconds=static_cast<double>(last_end-first_start)*1e-9;
+        profile.device_idle_gap_seconds=profile.device_span_seconds-profile.device_execution_seconds;
+    }
     void record(cl_int rc) noexcept {
         if(rc!=CL_SUCCESS) {cleanup->failures.fetch_add(1);cleanup->last_native_error.store(rc);}
     }
     ~Resources() {close();}
     void close() noexcept {
         if(queue) record(clFinish(queue));
+        for(unsigned i=0;i<event_count;++i) if(events[i].handle) record(clReleaseEvent(events[i].handle));
+        event_count=0;
         for(auto k:{generate,trim,gather,hash,recover}) if(k) record(clReleaseKernel(k));
         generate=trim=gather=hash=recover=nullptr;
         if(program) record(clReleaseProgram(program));
@@ -181,7 +217,7 @@ struct Resources {
         return mem(buffers[i<p.shards ? i : 0]);
     }
     void init(const Plan& next,const SolverOptions& opts,solver::Statistics& s,Control& control) {
-        p=next;stats=&s;
+        p=next;stats=&s;optimized=opts.batched;profiling=opts.profiling;
         auto driver=native_driver();
         std::vector<DeviceInfo> devices;
         {Timer t{s.context_seconds};devices=detect(*driver);}
@@ -205,7 +241,8 @@ struct Resources {
         checked(clGetContextInfo(context,CL_CONTEXT_DEVICES,sizeof(device),&device,nullptr),"OpenCL context identity");
         cl_int rc=0;
         {Timer t{s.initialization_seconds};
-            queue=clCreateCommandQueueWithProperties(context,device,nullptr,&rc);checked(rc,"OpenCL queue");
+            const cl_queue_properties properties[]={CL_QUEUE_PROPERTIES,profiling ? CL_QUEUE_PROFILING_ENABLE : 0,0};
+            queue=clCreateCommandQueueWithProperties(context,device,properties,&rc);checked(rc,"OpenCL queue");
             const char* source=tst_opencl_source;
             program=clCreateProgramWithSource(context,1,&source,nullptr,&rc);checked(rc,"OpenCL program");
             std::string build_options="-cl-std=CL1.2";
@@ -234,33 +271,58 @@ struct Resources {
         control.check();
     }
     template<class... Args> void args(cl_kernel k,const Args&... values) {
+        Timer timer{profile.host_argument_seconds};
         cl_uint index=0; (checked(clSetKernelArg(k,index++,sizeof(values),&values),"OpenCL kernel argument"),...);
     }
     void fill(const Buffer& b,unsigned value,std::uint64_t bytes=0,std::size_t offset=0) {
+        Timer timer{profile.host_enqueue_seconds};cl_event event=nullptr;
         checked(clEnqueueFillBuffer(queue,mem(b),&value,4,offset,bytes ? static_cast<std::size_t>(bytes):
-                    static_cast<std::size_t>(b.size()),0,nullptr,nullptr),"OpenCL fill");
+                    static_cast<std::size_t>(b.size()),0,nullptr,profiling ? &event : nullptr),"OpenCL fill");
+        ++profile.fill_commands;queue_dirty=true;track(event,CommandKind::fill);
     }
     void sync() {
-        Timer t{stats->synchronization_seconds};
-        checked(clFinish(queue),"OpenCL finish");++stats->synchronizations;pending=0;
+        if(optimized && !queue_dirty) return;
+        auto start=Clock::now();
+        checked(clFinish(queue),"OpenCL finish");++stats->synchronizations;++profile.finish_calls;pending=pending_bucket_groups=0;queue_dirty=false;
+        const auto duration=std::chrono::duration<double>(Clock::now()-start).count();
+        stats->synchronization_seconds+=duration;profile.host_wait_seconds+=duration;
+        profile.maximum_batch_wait_seconds=std::max(profile.maximum_batch_wait_seconds,duration);
+        collect_events();
     }
     void read(const Buffer& buffer,void* dst,std::size_t bytes) {
-        Timer t{stats->transfer_seconds};
-        checked(clEnqueueReadBuffer(queue,mem(buffer),CL_TRUE,0,bytes,dst,0,nullptr,nullptr),"OpenCL read");
-        ++stats->transfers;
+        auto start=Clock::now();cl_event event=nullptr;
+        checked(clEnqueueReadBuffer(queue,mem(buffer),CL_TRUE,0,bytes,dst,0,nullptr,profiling ? &event : nullptr),"OpenCL read");
+        const auto duration=std::chrono::duration<double>(Clock::now()-start).count();
+        stats->transfer_seconds+=duration;++stats->transfers;++profile.blocking_reads;
+        profile.host_wait_seconds+=duration;
+        profile.maximum_batch_wait_seconds=std::max(profile.maximum_batch_wait_seconds,duration);
+        queue_dirty=false;
+        if(optimized) {pending=pending_bucket_groups=0;++stats->synchronizations;}
+        track(event,CommandKind::read);collect_events();
     }
     unsigned check() {
-        sync();unsigned values[2]{};read(status,values,sizeof(values));
+        // A blocking in-order read already completes every earlier command. The
+        // control deliberately retains its original finish/read pair.
+        if(optimized && !queue_dirty) return cached_count;
+        if(!optimized) sync();
+        unsigned values[2]{};read(status,values,sizeof(values));
+        cached_count=values[1];
         if(values[0]) throw Error(ErrorCode::overflow,"OpenCL bucket, survivor or hash overflow; graph discarded");
         return values[1];
     }
-    void launch(cl_kernel k,std::size_t items) {
+    void launch(cl_kernel k,std::size_t items,CommandKind kind) {
+        Timer timer{profile.host_enqueue_seconds};cl_event event=nullptr;
         std::size_t local=256,global=((items+local-1)/local)*local;
-        checked(clEnqueueNDRangeKernel(queue,k,1,nullptr,&global,&local,0,nullptr,nullptr),"OpenCL dispatch");
-        ++pending;
+        checked(clEnqueueNDRangeKernel(queue,k,1,nullptr,&global,&local,0,nullptr,profiling ? &event : nullptr),"OpenCL dispatch");
+        ++pending;++profile.kernel_dispatches;queue_dirty=true;
+        if(kind==CommandKind::trimming || kind==CommandKind::gather)
+            pending_bucket_groups+=static_cast<unsigned>(items/256);
+        track(event,kind);
     }
     void batch(Control& control) {
-        if(pending>=8) {check();control.check();}
+        // Eight original 1024-bucket dispatches become one 8192-bucket dispatch.
+        // Generation/recovery keep their existing eight-chunk bound.
+        if(pending>=8 || (optimized && pending_bucket_groups>=8192)) {check();control.check();}
     }
     void generated(cl_kernel kernel,const c29s::Keys& keys,unsigned begin,unsigned count,bool recovery) {
         unsigned mask=p.edges-1;
@@ -268,15 +330,17 @@ struct Resources {
                          mem(tail),mem(table),p.slots,mem(records),p.capacity,mem(status));
         else args(kernel,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
                   plane(a,0),plane(a,1),plane(a,2),plane(a,3),mem(ca),p.capacity_a,p.bits,p.shard_buckets,mem(status));
-        launch(kernel,count/64);
+        launch(kernel,count/64,recovery ? CommandKind::recovery : CommandKind::generation);
     }
     std::unique_ptr<Survivor[]> execute(const solver::Job& job,const SolverOptions& opts,
                 Control& control,solver::Result& result) {
         auto& s=result.statistics;stats=&s;
+        profile={};profile.event_profiling=profiling;first_start=last_end=0;
         s.device_payload_bytes=p.device_bytes;s.host_payload_bytes=p.host_bytes;
         s.workspace_peak_bytes=p.device_bytes+p.host_bytes;
         const auto keys=c29s::derive_keys(job.pre_pow,job.nonce);
         unsigned live=p.edges;
+        const unsigned bucket_chunk=optimized ? 8192u : 1024u;
         fill(ca,0);fill(cb,0);fill(status,0);
         {Timer t{s.generation_seconds};
             for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
@@ -290,20 +354,25 @@ struct Resources {
         unsigned in_cap=p.capacity_a,out_cap=p.capacity_b,side=0,stable=0;
         {Timer t{s.trimming_seconds};
             for(unsigned pass=0;pass<2*opts.trim_rounds;++pass) {
+                const auto pass_start=Clock::now();
+                const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
                 control.check();fill(*out_counts,0);fill(status,0,4,4);
-                for(unsigned first=0;first<p.buckets;first+=1024) {
-                    unsigned groups=std::min(1024u,p.buckets-first);
+                for(unsigned first=0;first<p.buckets;first+=bucket_chunk) {
+                    unsigned groups=std::min(bucket_chunk,p.buckets-first);
                     control.perform(groups,[&]{
                         args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
                              plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
                              mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
-                        launch(trim,256ULL*groups);batch(control);
+                        launch(trim,256ULL*groups,CommandKind::trimming);batch(control);
                     });
                 }
                 unsigned removed=check();control.check();
                 if(removed>live) throw Error(ErrorCode::driver,"OpenCL removed population mismatch");
                 live-=removed;stable=removed ? 0 : stable+1;
                 std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;++s.trim_passes;
+                if(profiling) profile.trim_passes.push_back({pass,live,
+                    std::chrono::duration<double>(Clock::now()-pass_start).count(),
+                    profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-kernel_start});
                 if(stable==2 || !live) break;
             }
         }
@@ -313,16 +382,16 @@ struct Resources {
         {Timer t{s.recovery_seconds};
             fill(status,0,4,4);
             if(live) {
-                for(unsigned first=0;first<p.buckets;first+=1024) {
-                    control.perform(std::min(1024u,p.buckets-first),[&]{
+                for(unsigned first=0;first<p.buckets;first+=bucket_chunk) {
+                    control.perform(std::min(bucket_chunk,p.buckets-first),[&]{
                         args(gather,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
                              mem(*counts),in_cap,first,mem(tail),p.capacity,p.shard_buckets,mem(status));
-                        launch(gather,256ULL*std::min(1024u,p.buckets-first));batch(control);
+                        launch(gather,256ULL*std::min(bucket_chunk,p.buckets-first),CommandKind::gather);batch(control);
                     });
                 }
                 if(check()!=live) throw Error(ErrorCode::driver,"OpenCL tail population mismatch");
                 control.check();fill(table,0xffffffffu);
-                args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live);
+                args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live,CommandKind::hash);
                 check();control.check();fill(status,0,4,4);
                 for(unsigned first=0;first<p.edges;first+=opts.chunk_edges) {
                     unsigned count=std::min(opts.chunk_edges,p.edges-first);
@@ -417,7 +486,9 @@ solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& 
     }
     // A partial/cancelled graph never leaves deferred work for the next graph.
     if(r) {
-        r->sync();r->stats=nullptr;
+        r->sync();
+        if(configuration_->options.profile_observer) configuration_->options.profile_observer(r->profile);
+        r->stats=nullptr;
         if(!configuration_->options.reuse_resources) {
             Timer t{result.statistics.teardown_seconds};auto cleanup=r->cleanup;r.reset();
             if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL cleanup failed",cleanup->last_native_error.load());

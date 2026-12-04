@@ -132,3 +132,7 @@ a concise result with caveats. Include configuration, software identifiers,
 measurement boundaries and unsuccessful runs. Keep addresses, credentials,
 private endpoints and raw private traffic out of public artifacts; do not replace
 missing results with illustrative numbers that resemble measurements.
+
+The [Phase 3C.1 AMD execution receipt](AMD-OPENCL-BATCHING.md) records three
+short alternating warmed control/batched pairs with event diagnostics separated
+from performance timings. PPT remains distinct from total board power.
