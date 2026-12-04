@@ -1,6 +1,6 @@
 {
   "base_commit": "28461e8",
-  "code_commit": "TBD",
+  "code_commit": "e54fd0a",
   "binary_sha256": {
     "v2_baseline": "e93ccabf3684398064f117507a9a64b83fa8431725916ad9a5771682e749e02f",
     "v2_batching": "8799f9bdbf6189c31b60567674de123029e67aba782e8b411686ed5a71c8575b"
