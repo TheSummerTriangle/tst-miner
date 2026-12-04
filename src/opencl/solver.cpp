@@ -50,6 +50,8 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("graph bits 6..29, positive work and 1..64 solution slots required");
     if(options.early_trim && (!options.batched || options.trim_split_diagnostic))
         throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
+    if(options.shard_indexing && !options.pipeline)
+        throw std::invalid_argument("shard indexing requires all accepted execution optimizations");
     if(options.pipeline && !options.kernel_efficiency)
         throw std::invalid_argument("pipeline requires all accepted execution optimizations");
     if(options.diagnostic_late_bucket_capacity && (!options.pipeline || options.diagnostic_late_bucket_capacity>17408))
@@ -282,6 +284,7 @@ struct Resources {
 #ifdef TST_OPENCL_COMPILER_INCLUDE_DIR
             build_options+=" -I\"" TST_OPENCL_COMPILER_INCLUDE_DIR "\"";
 #endif
+            if(opts.shard_indexing) build_options+=" -DTST_SHARD_INDEXING=1";
             rc=clBuildProgram(program,1,&device,build_options.c_str(),nullptr,nullptr);
             if(rc!=CL_SUCCESS) {
                 std::size_t bytes=0;clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&bytes);

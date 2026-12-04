@@ -158,3 +158,9 @@ Its selected two-entry status pipeline pairs generation/recovery checkpoints and
 trim passes after the first eight; expanded work windows, partial-pair unwind,
 exact reuse and paired stability are explicitly validated. Profiling remains
 separate from three alternating unprofiled benchmark pairs.
+
+The [Phase 3D.1 shard-indexing receipt](AMD-SHARD-INDEXING.md) reuses existing
+profiles to target runtime endpoint address division/remainder. It reports three
+short alternating pairs with the accepted pipeline control, both paths' PPT,
+exact survivor/proof verification and cancellation/reuse. The first-trim
+diagnostic regression is disclosed alongside the complete-graph improvement.

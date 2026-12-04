@@ -227,3 +227,16 @@ GPL-3.0-or-later host scheduling and profiling code. Bounded device-side status
 copies use existing buffers and standard OpenCL APIs; no upstream source,
 dependency or binary is imported. Kernel source and the admitted GPL alternative
 remain unchanged. [Pipeline receipt](../docs/AMD-PIPELINE.md).
+
+## Phase 3D.1 AMD shard indexing
+
+`src/opencl/kernels.cl` adds original power-of-two address helpers around the
+already admitted endpoint load/append operations. Existing Tromp/Swap derivative
+notices and GPL-3.0-or-later project licensing remain; no upstream source or
+binary was newly imported. The original division/remainder path remains control.
+`include/tst/opencl.hpp`, `src/opencl/solver.cpp`, `src/cli/opencl_solve.cpp`,
+`tests/opencl_solver_tests.cpp`, `tests/check_opencl_solver_cli.py` and
+`tools/opencl_compare.py` receive original option, validation and comparison
+changes under their existing GPL-3.0-or-later notices. The retained experiment
+and unchanged verification obligations are recorded in
+[Phase 3D.1 evidence](../docs/AMD-SHARD-INDEXING.md).

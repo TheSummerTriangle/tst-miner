@@ -158,6 +158,7 @@ struct SolverOptions {
     bool reuse_resources = true;
     bool batched = false; // opt-in Phase 3C.1 execution; original path is control
     bool trim_split_diagnostic = false; // first 8 passes only; reuse recovery scratch
+    bool shard_indexing = false; // Phase 3D.1, power-of-two endpoint address arithmetic
     bool pipeline = false; // Phase 3C.5, two-entry device status checkpoints
     std::uint32_t diagnostic_late_bucket_capacity = 0; // test-only paired overflow injection; no CLI
     bool kernel_efficiency = false; // Phase 3C.4, one bounded full-pass trim dispatch

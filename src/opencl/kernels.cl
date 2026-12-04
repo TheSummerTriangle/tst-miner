@@ -32,9 +32,25 @@ inline uint endpoint(uint2 e,uint side) { return side ? e.y : e.x; }
 #define PLANES(prefix) __global uint2* prefix##0,__global uint2* prefix##1,__global uint2* prefix##2,__global uint2* prefix##3
 #define CONST_PLANES(prefix) __global const uint2* prefix##0,__global const uint2* prefix##1,__global const uint2* prefix##2,__global const uint2* prefix##3
 #define PASS(prefix) prefix##0,prefix##1,prefix##2,prefix##3
+// The host plan guarantees nonzero power-of-two shard sizes for bits 6..29.
+// Strength reduction avoids runtime division in every endpoint load/append.
+inline uint shard_offset(uint b,uint shard_buckets) {
+#ifdef TST_SHARD_INDEXING
+    return b&(shard_buckets-1);
+#else
+    return b%shard_buckets;
+#endif
+}
+inline uint shard_number(uint b,uint shard_buckets) {
+#ifdef TST_SHARD_INDEXING
+    return b>>(31-clz(shard_buckets));
+#else
+    return b/shard_buckets;
+#endif
+}
 inline uint2 load_edge(CONST_PLANES(src),uint shard_buckets,uint b,uint cap,uint slot) {
-    size_t index=(size_t)(b%shard_buckets)*cap+slot;
-    switch(b/shard_buckets) {
+    size_t index=(size_t)shard_offset(b,shard_buckets)*cap+slot;
+    switch(shard_number(b,shard_buckets)) {
     case 0:return src0[index];case 1:return src1[index];
     case 2:return src2[index];default:return src3[index];
     }
@@ -43,8 +59,8 @@ inline void append(uint2 e,PLANES(dst),__global uint* counts,
                    uint cap,uint bits,uint side,uint shard_buckets,__global uint* status) {
     uint b=endpoint(e,side)>>bits, slot=atomic_inc(counts+b);
     if(slot>=cap) {atomic_or(status,1u);return;}
-    size_t index=(size_t)(b%shard_buckets)*cap+slot;
-    switch(b/shard_buckets) {
+    size_t index=(size_t)shard_offset(b,shard_buckets)*cap+slot;
+    switch(shard_number(b,shard_buckets)) {
     case 0:dst0[index]=e;break;case 1:dst1[index]=e;break;
     case 2:dst2[index]=e;break;default:dst3[index]=e;break;
     }

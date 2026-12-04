@@ -18,7 +18,7 @@
 
 namespace {
 unsigned checks = 0;
-bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false;
+bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
@@ -56,6 +56,11 @@ void host_only() {
     auto pipe_control=pipe;pipe_control.pipeline=false;
     check(opencl::OpenClSolver(pipe).memory_required({29},{})==
           opencl::OpenClSolver(pipe_control).memory_required({29},{})+16,"pipeline host snapshot budget");
+    auto indexing=pipe;indexing.shard_indexing=true;
+    check(opencl::OpenClSolver(indexing).memory_required({29},{})==
+          opencl::OpenClSolver(pipe).memory_required({29},{}),"shard indexing preserves memory budget");
+    indexing.pipeline=false;
+    invalid([&] { (void)opencl::OpenClSolver(indexing).memory_required({29},{}); });
     const auto small = gpu.memory_required({10}, {});
     const auto full = gpu.memory_required({29}, {});
     opencl::SolverOptions optimized;optimized.batched=true;optimized.profiling=true;optimized.early_trim=true;
@@ -168,7 +173,7 @@ void native_reduced(const std::string& pci) {
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
     for (unsigned bits : {10u, 12u}) {
         std::vector<opencl::Survivor> observed;
-        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
+        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
             observed.assign(records.begin(), records.end());
         };
@@ -210,14 +215,14 @@ void native_reduced(const std::string& pci) {
         check(bounded.status == solver::Status::work_limit && bounded.candidates.empty(), "native work bound");
         check(gpu.release_resources() >= 0, "native resource release");
     }
-    opencl::SolverOptions tiny; tiny.batched=batched_mode;tiny.early_trim=early_mode;tiny.hash_batch=hash_batch_mode;tiny.kernel_efficiency=efficiency_mode;tiny.pipeline=pipeline_mode;tiny.profiling=profile_mode;tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
+    opencl::SolverOptions tiny; tiny.batched=batched_mode;tiny.early_trim=early_mode;tiny.hash_batch=hash_batch_mode;tiny.kernel_efficiency=efficiency_mode;tiny.pipeline=pipeline_mode;tiny.shard_indexing=indexing_mode;tiny.profiling=profile_mode;tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
     opencl::OpenClSolver overflowing(tiny);
     bool rejected = false;
     try { (void)bounded_solve(overflowing, solver::synthetic_job(0, 18, {10}), limits); }
     catch (const opencl::Error& error) { rejected = error.code() == opencl::ErrorCode::overflow; }
     check(rejected, "survivor overflow must invalidate the graph");
     opencl::SolverOptions small_buckets;small_buckets.pci_bus_id=pci;
-    small_buckets.batched=batched_mode;small_buckets.early_trim=early_mode;small_buckets.hash_batch=hash_batch_mode;small_buckets.kernel_efficiency=efficiency_mode;small_buckets.pipeline=pipeline_mode;
+    small_buckets.batched=batched_mode;small_buckets.early_trim=early_mode;small_buckets.hash_batch=hash_batch_mode;small_buckets.kernel_efficiency=efficiency_mode;small_buckets.pipeline=pipeline_mode;small_buckets.shard_indexing=indexing_mode;
     small_buckets.diagnostic_bucket_capacity=64;
     opencl::OpenClSolver bucket_overflow(small_buckets);
     rejected=false;
@@ -229,9 +234,9 @@ void native_reduced(const std::string& pci) {
 void native_shards_and_cancellation(const std::string& pci) {
     using namespace tst;
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
-    // 15 bits crosses two endpoint shards; 16 bits exercises all four.
-    for (unsigned bits : {15u, 16u}) {
-        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
+    // 15/16 bits cross two/four shards; 17 bits also uses two buckets per shard.
+    for (unsigned bits : {15u, 16u, 17u}) {
+        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.chunk_edges = 64;
         std::vector<opencl::Survivor> observed;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
@@ -281,7 +286,7 @@ void native_pipeline_limits(const std::string& pci) {
     const auto job=solver::synthetic_job(0,3,{15});
     const auto expected=cpu_survivors(job,16);
     for(bool recording:{false,true}) {
-        opencl::SolverOptions opts;opts.pci_bus_id=pci;opts.batched=opts.early_trim=opts.hash_batch=opts.kernel_efficiency=opts.pipeline=true;
+        opencl::SolverOptions opts;opts.pci_bus_id=pci;opts.batched=opts.early_trim=opts.hash_batch=opts.kernel_efficiency=opts.pipeline=true;opts.shard_indexing=indexing_mode;
         opts.chunk_edges=64;opts.trim_rounds=8;opts.profiling=recording;
         opencl::ExecutionProfile execution;std::vector<opencl::Survivor> observed;
         bool cancelling=false;unsigned cancel_pass=8;std::stop_source cancel;
@@ -315,7 +320,7 @@ void native_pipeline_limits(const std::string& pci) {
         check(gpu.release_resources()>=0,"pipeline work-limit resource cleanup");
     }
     opencl::SolverOptions fault;fault.pci_bus_id=pci;
-    fault.batched=fault.early_trim=fault.hash_batch=fault.kernel_efficiency=fault.pipeline=true;
+    fault.batched=fault.early_trim=fault.hash_batch=fault.kernel_efficiency=fault.pipeline=true;fault.shard_indexing=indexing_mode;
     fault.trim_rounds=8;fault.diagnostic_late_bucket_capacity=1;
     bool pass8=false,pass9=false,published=false;
     fault.trim_dispatch_observer=[&](unsigned p) {pass8|=p==8;pass9|=p==9;};
@@ -342,7 +347,7 @@ void native_pipeline_limits(const std::string& pci) {
 
 void native_full(const std::string& pci, const Fixture& positive) {
     using namespace tst;
-    opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
+    opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
     opencl::OpenClSolver gpu(options);
     const auto job = solver::synthetic_job(0, 41, {29});
     check(job.pre_pow == positive.pre_pow && job.nonce == positive.nonce, "full fixture identity");
@@ -379,7 +384,7 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
     }
     const bool batched=!compare.empty();
     {
-        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.profiling=true;
+        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=true;
         opencl::ExecutionProfile profile;
         bool cancel_first_trim=false;unsigned cancel_target=0;
         std::stop_source trim_cancellation;
@@ -404,6 +409,11 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
         }
         check(profile.event_profiling && profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands>0,"trim events missing");
         check(profile.device_execution_seconds>0 && profile.device_idle_gap_seconds>=0,"invalid event timing");
+        std::cout<<std::fixed<<std::setprecision(6)<<"kernel_diagnostic shard_indexing="<<indexing_mode
+                 <<" generation_device_s="<<profile.commands[static_cast<unsigned>(opencl::CommandKind::generation)].execution_seconds
+                 <<" trim_device_s="<<profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].execution_seconds
+                 <<" first_trim_device_s="<<profile.trim_passes.front().kernel_seconds
+                 <<" recovery_device_s="<<profile.commands[static_cast<unsigned>(opencl::CommandKind::recovery)].execution_seconds<<'\n';
         if(!batched) {
             std::ofstream file(capture,std::ios::binary);
             file.write(reinterpret_cast<const char*>(reference.data()),static_cast<std::streamsize>(reference.size()*sizeof(opencl::Survivor)));
@@ -473,6 +483,7 @@ int main(int argc, char** argv) {
                 if(!path.empty()) throw std::invalid_argument("duplicate survivor file");
                 path=argv[++i];compare=true;
             }
+            else if(arg=="--shard-indexing" && !indexing_mode) indexing_mode=true;
             else if(arg=="--pipeline" && !pipeline_mode) pipeline_mode=true;
             else if(arg=="--kernel-efficiency" && !efficiency_mode) efficiency_mode=true;
             else if(arg=="--hash-batch" && !hash_batch_mode) hash_batch_mode=true;

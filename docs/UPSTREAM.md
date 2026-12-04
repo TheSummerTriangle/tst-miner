@@ -365,3 +365,14 @@ endpoint/tail storage hold status snapshots; no new device allocation or upstrea
 implementation is imported. `src/opencl/kernels.cl` stays unchanged from accepted
 `6beffb1`. Existing per-file grants and notices remain. The event-driven prototype
 and retained staging choice are recorded in [pipeline evidence](AMD-PIPELINE.md).
+
+## Phase 3D.1 power-of-two shard addressing
+
+Original shift/mask helpers strength-reduce endpoint shard division/remainder in
+`src/opencl/kernels.cl`, retaining its admitted derivative notices and license.
+No upstream files, dependencies or opaque binaries were imported. Host option,
+CLI, tests and benchmark harness changes are original project work under their
+existing notices. Per-file decisions are in
+[third_party/README.md](../third_party/README.md#phase-3d1-amd-shard-indexing);
+[measurements](AMD-SHARD-INDEXING.md) retain all three matched outcomes and the
+first-trim diagnostic regression. Official Swap verifier source is unchanged.
