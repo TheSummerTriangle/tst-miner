@@ -191,12 +191,18 @@ __global__ void tst_v2_trim_magazine(const Edge* src,Edge* dst,
         if(t<V2_DOMAIN_W) {
             unsigned count=mag_count[t];
             if(count) {
-                unsigned d_full=d_low+t;
-                unsigned base=atomicAdd(dst_counts+d_full,count);
-                if(base+count>out_cap) { atomicExch(error,1u); }
+                // Overflow (count > V2_MAG_DEPTH) was flagged in the fill phase;
+                // cap to avoid an out-of-bounds magazine read on small graphs.
+                unsigned actual=count<V2_MAG_DEPTH ? count : V2_MAG_DEPTH;
+                if(count>V2_MAG_DEPTH) atomicExch(error,1u);
                 else {
-                    unsigned long long dst_base=static_cast<unsigned long long>(d_full)*out_cap+base;
-                    for(unsigned k=0;k<count;++k) dst[dst_base+k]=magazine[t*V2_MAG_DEPTH+k];
+                    unsigned d_full=d_low+t;
+                    unsigned base=atomicAdd(dst_counts+d_full,actual);
+                    if(base+actual>out_cap) { atomicExch(error,1u); }
+                    else {
+                        unsigned long long dst_base=static_cast<unsigned long long>(d_full)*out_cap+base;
+                        for(unsigned k=0;k<actual;++k) dst[dst_base+k]=magazine[t*V2_MAG_DEPTH+k];
+                    }
                 }
             }
         }
