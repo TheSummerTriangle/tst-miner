@@ -79,7 +79,10 @@ public:
         // Issue deferred trim: all buckets in one launch, avoiding empty late-bucket overhead.
         if(filtering_ && deferred_trim_) {
             unsigned zero=0;
-            if(p_.magazine_trim) {
+            // Magazine trim requires enough buckets so each destination slot
+            // receives < V2_MAG_DEPTH edges per domain sweep.  Fall back to
+            // standard trim for small graphs where this condition fails.
+            if(p_.magazine_trim && p_.buckets > p_.capacity_a / 3u) {
                 // Single-pass: classify once, cache dests in SMEM, sweep domains.
                 // smem = state(2*words*4) + dest_cache(align4(cap*2))
                 //      + mag_count(64*4) + magazine(64*4*8) + reduction(8*4)
