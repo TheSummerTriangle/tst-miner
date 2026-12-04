@@ -77,6 +77,49 @@ __global__ void tst_v2_trim(const Edge* src,Edge* dst,const unsigned* src_counts
     __syncthreads();
     if(!t) {unsigned sum=0;for(unsigned j=0;j<8;++j) sum+=reduction[j];atomicAdd(removed,sum);}
 }
+// Domain-partitioned trim: same classification as tst_v2_trim, but only appends
+// edges whose destination bucket falls in [d_low, d_low+d_width).  Run once per
+// domain slice to bound output scatter to d_width buckets, enabling future
+// shared-memory magazines.  Dead-edge counting is performed only when
+// accumulate_dead==1 (first domain slice) to avoid inflating the removed counter.
+__global__ void tst_v2_trim_domain(const Edge* src,Edge* dst,
+    const unsigned* src_counts,unsigned* dst_counts,
+    unsigned in_cap,unsigned out_cap,unsigned bits,unsigned side,
+    unsigned first,unsigned d_low,unsigned d_width,unsigned accumulate_dead,
+    unsigned* error,unsigned* removed) {
+    __shared__ unsigned state[1024];
+    __shared__ unsigned reduction[8];
+    unsigned b=first+blockIdx.x,t=threadIdx.x,n=src_counts[b];
+    if(n>in_cap) { if(!t) atomicExch(error,1u); return; }
+    if(!n) return;
+    unsigned words=(1u<<bits)/32,mask=(1u<<bits)-1;
+    for(unsigned j=t;j<2*words;j+=256) state[j]=0;
+    __syncthreads();
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
+        if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
+    }
+    __syncthreads();
+    unsigned dead=0;
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask;
+        if(!((state[words+(node>>5)]>>(node&31))&1)) {
+            if(accumulate_dead) ++dead;
+            continue;
+        }
+        unsigned dst_b=endpoint(e,side^1)>>bits;
+        if(dst_b<d_low || dst_b>=d_low+d_width) continue;
+        v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
+    }
+    if(accumulate_dead) {
+        for(unsigned d=16;d;d/=2) dead+=__shfl_down_sync(0xffffffffu,dead,d);
+        if(!(t&31)) reduction[t/32]=dead;
+        __syncthreads();
+        if(!t) {unsigned sum=0;for(unsigned j=0;j<8;++j) sum+=reduction[j];atomicAdd(removed,sum);}
+    }
+}
 __global__ void tst_v2_hash(const Edge* src,const unsigned* counts,unsigned cap,
     unsigned first,unsigned long long* table,unsigned slots,unsigned* error) {
     unsigned b=first+blockIdx.x,n=counts[b];

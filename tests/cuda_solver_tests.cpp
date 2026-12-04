@@ -207,6 +207,14 @@ void bounds() {
           vp.edge_bytes==4831838208ULL && vp.alive_bytes==3221225472ULL &&
           vp.total_bytes()<8589934592ULL,"V2 ping-pong memory bound");
     v2.fused_rebucket=true;invalid([&] {memory_plan({29},{},v2);});
+    v2.fused_rebucket=false;
+    SolverOptions v2d=v2; v2d.domain_trim=true; v2d.domain_bits=6;
+    const auto vdp=memory_plan({29},{},v2d);
+    check(vdp.domain_trim && vdp.domain_bits==6 &&
+          vdp.buckets==32768 && (1u<<vdp.domain_bits)<=vdp.buckets &&
+          vdp.total_bytes()<12884901888ULL,"V2 domain trim memory feasibility within 12 GiB");
+    SolverOptions v2d_bad=v2d; v2d_bad.domain_bits=16;
+    invalid([&] {memory_plan({29},{},v2d_bad);});
     h.options.v2=true;
     limit={};limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"V2 escaped memory preflight");
@@ -418,6 +426,7 @@ void native_reduced(int ordinal) {
         if (!token.stop_requested()) stop.request_stop();
     });
     SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    if (options.v2 && std::getenv("TST_CUDA_TEST_DOMAIN")) { options.domain_trim=true; }
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });

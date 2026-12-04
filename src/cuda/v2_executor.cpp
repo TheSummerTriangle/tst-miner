@@ -28,6 +28,7 @@ public:
             checked(cuModuleLoadData(&module_,tst_cuda_ptx),"V2 module");
             checked(cuModuleGetFunction(&generate_,module_,"tst_v2_generate"),"V2 generate");
             checked(cuModuleGetFunction(&trim_,module_,"tst_v2_trim"),"V2 trim");
+            checked(cuModuleGetFunction(&trim_domain_,module_,"tst_v2_trim_domain"),"V2 trim_domain");
             checked(cuModuleGetFunction(&hash_,module_,"tst_v2_hash"),"V2 hash");
             checked(cuModuleGetFunction(&recover_,module_,"tst_v2_recover"),"V2 recover");
             checked(cuStreamCreate(&stream_,CU_STREAM_NON_BLOCKING),"V2 stream");
@@ -77,9 +78,20 @@ public:
         // Issue deferred trim: all buckets in one launch, avoiding empty late-bucket overhead.
         if(filtering_ && deferred_trim_) {
             unsigned zero=0;
-            void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
-                          &p_.local_bits,&side_,&zero,&error_,&w_.counter};
-            launch(trim_,p_.buckets,args);
+            if(p_.domain_trim) {
+                unsigned d_width=1u<<p_.domain_bits;
+                for(unsigned d_low=0;d_low<p_.buckets;d_low+=d_width) {
+                    unsigned accum=(d_low==0)?1u:0u;
+                    void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                                  &p_.local_bits,&side_,&zero,&d_low,&d_width,&accum,
+                                  &error_,&w_.counter};
+                    launch(trim_domain_,p_.buckets,args);
+                }
+            } else {
+                void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                              &p_.local_bits,&side_,&zero,&error_,&w_.counter};
+                launch(trim_,p_.buckets,args);
+            }
             deferred_trim_=false;
         }
         // Issue deferred hash build + full-range recover in two ordered stream launches.
@@ -157,7 +169,7 @@ private:
     }
     Workspace w_;MemoryPlan p_;std::shared_ptr<CleanupStatus> cleanup_;
     CUmodule module_=nullptr;CUstream stream_=nullptr;
-    CUfunction generate_{},trim_{},hash_{},recover_{};
+    CUfunction generate_{},trim_{},trim_domain_{},hash_{},recover_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
