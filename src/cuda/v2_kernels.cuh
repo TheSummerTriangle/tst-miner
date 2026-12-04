@@ -3,7 +3,7 @@
 // Bucket-local two-plane classification and alternating endpoint rebucketing
 // adapted from mean.cu, (c) 2018-2020 Jiri Vadura (photon) and John Tromp.
 // GPL-2.0-or-later alternative selected; see third_party/README.md.
-#define V2_MAG_DEPTH 4   // edges per shared-memory magazine slot
+#define V2_MAG_DEPTH 14  // edges per shared-memory magazine slot
 #define V2_DOMAIN_W  64  // output buckets per magazine sweep
 // Unlike upstream's clamped writes, any capacity failure invalidates the graph.
 __device__ unsigned long long v2_key(Edge e) {

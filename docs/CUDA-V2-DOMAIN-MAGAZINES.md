@@ -33,11 +33,13 @@ Pass 2 — cache:    for each source edge, write dest bucket (uint16) or
                    Accumulate removed count.
 Domain sweep — 512 iterations over dest_cache (shared memory, no global re-read):
    • init 64 mag_count slots (256 B)
-   • scan dest_cache; stage alive edges in magazine[64][4] (2,048 B)
+   • scan dest_cache; stage alive edges in magazine[64][14] (7,168 B)
    • flush: 1 atomicAdd per non-empty slot + coalesced burst write
 ```
 
-Shared memory total: **43,296 B** — 5.9 KiB below the 48 KiB SM 8.6 limit.
+Shared memory total: **48,416 B** — 736 B below the 48 KiB SM 8.6 limit.
+(V2_MAG_DEPTH=14 chosen: Poisson(λ≈0.56) overflow probability per slot ~2×10⁻¹⁵,
+negligible across all 16M domain-bucket pairs per trim side.)
 
 ### Global memory traffic comparison
 
@@ -93,7 +95,7 @@ shared-memory):
 | Kernel | SMEM/block | Max blocks/SM | Register limit |
 | --- | ---: | ---: | --- |
 | `tst_v2_trim` | 4,128 B | 6 (register-limited) | 6 |
-| `tst_v2_trim_magazine` | 43,296 B | 2 (SMEM-limited) | TBD |
+| `tst_v2_trim_magazine` | 48,416 B | 2 (SMEM-limited) | TBD |
 
 The 512-domain loop is in-kernel shared-memory work; latency hiding depends
 on the reduced block count.  Trimming time should be measured directly.

@@ -219,9 +219,9 @@ void bounds() {
     const auto vmp=memory_plan({29},{},v2m);
     check(vmp.magazine_trim && !vmp.domain_trim && vmp.total_bytes()<12884901888ULL,
           "V2 magazine trim memory feasibility within 12 GiB");
-    // smem feasibility: 2*words*4 + align4(cap_a*2) + 64*(4+4*8) + 32 <= 48*1024
+    // smem feasibility: 2*words*4 + align4(cap_a*2) + 64*(4+14*8) + 32 <= 48*1024
     { const unsigned words=(1u<<vmp.local_bits)/32u;
-      const unsigned smem=2u*words*4u+((vmp.capacity_a*2u+3u)&~3u)+64u*4u+64u*4u*8u+32u;
+      const unsigned smem=2u*words*4u+((vmp.capacity_a*2u+3u)&~3u)+64u*4u+64u*14u*8u+32u;
       check(smem<=49152u,"V2 magazine trim shared memory fits within 48 KiB"); }
     SolverOptions v2md=v2; v2md.domain_trim=true; v2md.magazine_trim=true;
     invalid([&] {memory_plan({29},{},v2md);});

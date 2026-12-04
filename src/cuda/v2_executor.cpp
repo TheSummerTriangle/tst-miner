@@ -85,11 +85,12 @@ public:
             if(p_.magazine_trim && p_.buckets > p_.capacity_a / 3u) {
                 // Single-pass: classify once, cache dests in SMEM, sweep domains.
                 // smem = state(2*words*4) + dest_cache(align4(cap*2))
-                //      + mag_count(64*4) + magazine(64*4*8) + reduction(8*4)
+                //      + mag_count(64*4) + magazine(64*MAG_DEPTH*8) + reduction(8*4)
+                constexpr unsigned MAG_DEPTH=14; // must match V2_MAG_DEPTH in v2_kernels.cuh
                 const unsigned words=(1u<<p_.local_bits)/32u;
                 const unsigned smem_state=2u*words*4u;
                 const unsigned smem_cache=(p_.capacity_a*2u+3u)&~3u;
-                const unsigned smem_rest=64u*4u+64u*4u*8u+8u*4u; // counts+mag+reduction
+                const unsigned smem_rest=64u*4u+64u*MAG_DEPTH*8u+8u*4u; // counts+mag+reduction
                 const unsigned smem=smem_state+smem_cache+smem_rest;
                 void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
                               &p_.local_bits,&side_,&zero,&p_.buckets,&error_,&w_.counter};
