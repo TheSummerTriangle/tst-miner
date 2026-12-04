@@ -1,0 +1,36 @@
+{
+  "status": "pending_native_run",
+  "note": "Native validation requires Atlas (SM 8.6 GPU + CUDA toolchain). No GPU available on dev host at time of commit. See docs/CUDA-V2-DOMAIN-MAGAZINES.md for methodology.",
+  "base_commit": "0eea37e",
+  "code_commit": "33822f8",
+  "control_path": "--v2 at 0eea37e (tst_v2_trim, V2.2 two-pass streaming)",
+  "treatment_path": "--v2 --magazine-trim at 33822f8 (tst_v2_trim_magazine)",
+  "domain_prototype_96ccf06_benchmarked": false,
+  "order": [
+    "1-magazine",
+    "1-control",
+    "2-control",
+    "2-magazine",
+    "3-magazine",
+    "3-control"
+  ],
+  "method": "28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes. Measure completion 4 to completion 27: 23 graphs, nonces 4..26. Query-midpoint timestamps, interpolated boundary power, trapezoidal gross board energy. See docs/CUDA-V2-DOMAIN-MAGAZINES.md.",
+  "results": {},
+  "aggregate": {},
+  "validation": {
+    "reduced_correctness_passed": null,
+    "nonce41_exact_survivors": null,
+    "nonce41_proof_accepted": null,
+    "magazine_native_assertions": null,
+    "control_native_assertions": null,
+    "sanitizers": {
+      "memcheck": { "exit_code": null, "assertions": null, "findings": null },
+      "synccheck": { "exit_code": null, "assertions": null, "findings": null }
+    },
+    "occupancy_trim_magazine_blocks_per_sm": null,
+    "mean_trimming_seconds_magazine": null,
+    "mean_trimming_seconds_control": null
+  },
+  "decision": "pending",
+  "historical_mainnet_fixture_gate": "OPEN"
+}
