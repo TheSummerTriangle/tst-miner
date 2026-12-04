@@ -60,30 +60,15 @@
 
 ## Current checkpoint
 
-Worktree `~/TST-Miner-cuda-validation`, branch `phase2a/cuda-validation`, based on
-solver `9918275`. No merge. See `docs/CUDA-VALIDATION.md` for the retained receipt.
-Native Release build on RTX 3080 12 GB / Windows 11 / driver 621.01 / CUDA 13.5.37 /
-MSVC toolset 14.52.37025 passes. Seven focused CTest checks and eight native reduced
-assertions pass, including a real 10-bit positive proof against the reduced Swap
-oracle, CPU agreement at 10/12 bits, allocation caps and cancellation after a real
-kernel. Bounded full-size feasibility subsequently passed; mainnet qualification
-remains open. Windows portability changes:
-NOMINMAX for Stratum and a test-only MSVC x64 sys/param endian shim; official
-consensus source stays unmodified. Native-only test extensions are explicitly opt-in.
+Phase 2B.1 worktree TST-Miner-cuda-trimming, branch phase2b/cuda-trimming,
+based on accepted 8ebdeb9. One bounded optimization pass complete: SM 8.6
+same-stream trim batches of 32, selectable legacy path; no kernel/layout changes.
+See docs/CUDA-TRIMMING.md for profile, sanitizer receipts and three alternating
+full-size pairs: median trimming 3.8205 → 2.6901 s (1.420×), graph 4.3289 →
+3.2054 s; maximum sampled VRAM 6865 MiB on both paths. Stretch 2× not achieved.
+CPU/reference/native checks and focused sanitizers pass, including cancellation
+with queued work. Original Phase 2A receipt retained in docs/CUDA-VALIDATION.md.
 
-Certificate remediation succeeded using official Microsoft PCA 2024, fingerprint
-verification against the existing trusted issuer, and LocalMachine CA import.
-Installer OPC integrity/package signatures verified; C++/SDK offline installation
-completed (3010 reboot requested; not performed). CUDA/Compute Sanitizer/CMake
-reused. Exact original SSH policy restored; connectivity verified, temporary proxy
-settings/tunnels/listeners removed. Driver, GPU controls, existing projects and
-suspended Swap node preserved. Private installation receipts remain outside Git.
-
-Current validation continuation: all four Compute Sanitizer tools pass the eight
-native reduced assertions (zero errors/hazards/leaks); documented WDDM debugger
-EnableInterface was explicitly authorized, originally absent, now DWORD 1.
-TDR unchanged. Two bounded synthetic 29-bit graphs complete with zero candidates;
-CPU-only recovery timer added and checked. See docs/CUDA-VALIDATION.md.
-Authoritative mainnet fixture, consensus/stability/release gates remain open.
-No merge, live mining, daemon restart or Vega infrastructure work. Task complete
-after committing/pushing this branch; further benchmarks/optimization need approval.
+Authoritative positive mainnet fixture, consensus/stability/release gates remain
+open. No merge, live mining, daemon restart, GPU tuning or Vega infrastructure
+changes. Stop after commit/push; no additional optimization authorized.

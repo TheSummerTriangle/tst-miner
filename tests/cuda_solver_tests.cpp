@@ -4,6 +4,7 @@
 #include "cuda_fake_driver.hpp"
 #include "oracle.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <chrono>
 #include <condition_variable>
@@ -217,16 +218,16 @@ void cancellation_and_faults() {
         check(h.solver().solve(job).status == solver::Status::complete, "fresh session did not recover after failure"); h.clean();
     }
 }
-// Exercise a real kernel completion before requesting stale-job cancellation.
-class CancelAfterGeneration final : public Executor {
+// Exercise cancellation after completed generation or queued trimming work.
+class CancelNativeWork final : public Executor {
 public:
-    CancelAfterGeneration(std::unique_ptr<Executor> inner, std::stop_source& stop)
-        : inner_(std::move(inner)), stop_(stop) {}
+    CancelNativeWork(std::unique_ptr<Executor> inner, std::stop_source& stop, bool trim = false)
+        : inner_(std::move(inner)), stop_(stop), trim_(trim) {}
     void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
-        inner_->generate(k,b,n); stop_.request_stop();
+        inner_->generate(k,b,n); if (!trim_) stop_.request_stop();
     }
     void clear_degrees(std::uint32_t b,std::uint32_t n) override { inner_->clear_degrees(b,n); }
-    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); }
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->count_degrees(s,b,n); if (trim_) stop_.request_stop(); }
     void filter(unsigned s,std::uint32_t b,std::uint32_t n) override { inner_->filter(s,b,n); }
     void reset_counter() override { inner_->reset_counter(); }
     std::uint32_t counter() override { return inner_->counter(); }
@@ -235,6 +236,7 @@ public:
 private:
     std::unique_ptr<Executor> inner_;
     std::stop_source& stop_;
+    bool trim_;
 };
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
@@ -245,16 +247,17 @@ void native_reduced(int ordinal) {
         condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
-    SolverOptions options; options.ordinal = ordinal;
+    SolverOptions options; options.ordinal = ordinal; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     CudaSolver gpu(options);
-    for (auto bits : {10u, 12u}) {
-        auto job = solver::synthetic_job(0, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
+    for (unsigned seed : {0u, 1u}) for (auto bits : {10u, 12u}) {
+        auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;
         const auto result = gpu.solve(job, limits, stop.get_token());
         const auto reference = solver::CpuReferenceSolver{}.solve(job, limits);
-        check(result.status == solver::Status::complete && result.statistics.graphs_completed == 1 &&
-              result.candidates == reference.candidates, "native reduced result differs from CPU reference");
-        if (bits == 10) check(!result.candidates.empty(), "native reduced known positive missed");
+        check(result.status == solver::Status::complete && result.statistics.graphs_completed == 1,
+              "native reduced did not complete within bounds/deadline");
+        check(result.candidates == reference.candidates, "native reduced result differs from CPU reference");
+        if (bits == 10 && seed == 0) check(!result.candidates.empty(), "native reduced known positive missed");
         for (const auto& c : result.candidates) {
             const auto code = bits == 10 ? tst_reduced_verify10(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data())
                 : tst_reduced_verify12(job.pre_pow.data(), job.pre_pow.size(), job.nonce, c.edges.data());
@@ -270,14 +273,16 @@ void native_reduced(int ordinal) {
         rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
     }
     check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
-    std::stop_source stale;
-    CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
-        return std::make_unique<CancelAfterGeneration>(native_executor(w,p,errors),stale);
-    });
-    auto cancelled = cancellable.solve(solver::synthetic_job(0,18),{},stale.get_token());
-    check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
-          cancelled.statistics.edges_generated==1024 && cancelled.statistics.graphs_completed==0,
-          "native stale cancellation did not discard generated work");
+    for (bool trim : {false, true}) {
+        std::stop_source stale;
+        CudaSolver cancellable(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
+            return std::make_unique<CancelNativeWork>(native_executor(w,p,errors),stale,trim);
+        });
+        auto cancelled = cancellable.solve(solver::synthetic_job(0,18),{},stale.get_token());
+        check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
+              cancelled.statistics.edges_generated==(trim ? 1024 : std::min(1024u, options.chunk_edges)) && cancelled.statistics.graphs_completed==0,
+              "native stale cancellation did not discard generated work");
+    }
     deadline.request_stop();
     std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
 }

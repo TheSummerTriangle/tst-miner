@@ -2,6 +2,9 @@
 // Copyright (c) 2026 TST Miner contributors
 #include "tst/cuda_execution.hpp"
 #include <cuda.h>
+#include <cstdlib>
+#include <iostream>
+#include <array>
 #include "tst_cuda_ptx.hpp"
 
 namespace tst::cuda {
@@ -33,6 +36,14 @@ public:
             checked(cuModuleGetFunction(&filter_, module_, "tst_filter"), "tst_filter");
             checked(cuModuleGetFunction(&compact_, module_, "tst_compact"), "tst_compact");
             checked(cuStreamCreate(&stream_, CU_STREAM_NON_BLOCKING), "cuStreamCreate");
+            // Opt-in legacy path for differential measurements; other devices unchanged.
+            batch_limit_ = major == 8 && minor == 6 && !std::getenv("TST_CUDA_LEGACY_TRIM") ? 32 : 1;
+            profile_ = std::getenv("TST_CUDA_PROFILE") != nullptr;
+            if (profile_) batch_limit_ = 1; // sample baseline without queued work
+            if (profile_) {
+                checked(cuEventCreate(&start_, CU_EVENT_DEFAULT), "profile start");
+                checked(cuEventCreate(&end_, CU_EVENT_DEFAULT), "profile end");
+            }
         } catch (...) { close(); throw; }
     }
     ~NativeExecutor() override { close(); }
@@ -46,23 +57,26 @@ public:
     }
     void clear_degrees(std::uint32_t begin, std::uint32_t count) override {
         range(begin, count);
+        profile_begin(0);
         checked(cuMemsetD32Async(w_.degrees+4ULL*begin, 0, count, stream_), "cuMemsetD32Async degrees");
-        sync();
+        if (!sampling_) trim_submitted();
+        profile_end(0);
     }
     void count_degrees(unsigned side, std::uint32_t begin, std::uint32_t count) override {
         range(begin, count); partition(side);
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &side, &begin, &count};
-        launch(count_, count, args);
+        profile_begin(1); launch(count_, count, args, true); profile_end(1);
     }
     void filter(unsigned side, std::uint32_t begin, std::uint32_t count) override {
         range(begin, count); partition(side);
         void* args[] = {&w_.edges, &w_.alive, &w_.degrees, &w_.counter, &side, &begin, &count};
-        launch(filter_, count, args);
+        profile_begin(2); launch(filter_, count, args, true); profile_end(2);
     }
     void reset_counter() override {
         checked(cuMemsetD32Async(w_.counter, 0, 1, stream_), "cuMemsetD32Async counter"); sync();
     }
     std::uint32_t counter() override {
+        sync(); // non-blocking stream must finish before the pageable host copy
         std::uint32_t count = 0;
         // Synchronous copy into ordinary pageable host memory; no pinned allocations.
         checked(cuMemcpyDtoH(&count, w_.counter, sizeof(count)), "cuMemcpyDtoH counter"); return count;
@@ -79,6 +93,17 @@ public:
         checked(cuMemcpyDtoH(records.data(), w_.survivors, records.size_bytes()), "cuMemcpyDtoH survivors");
     }
 private:
+    void profile_begin(unsigned kind) {
+        sampling_ = profile_ && (calls_[kind]++ % 512 == 0);
+        if (sampling_) checked(cuEventRecord(start_, stream_), "profile record start");
+    }
+    void profile_end(unsigned kind) {
+        if (!sampling_) return;
+        checked(cuEventRecord(end_, stream_), "profile record end");
+        checked(cuEventSynchronize(end_), "profile wait");
+        float ms = 0; checked(cuEventElapsedTime(&ms, start_, end_), "profile elapsed");
+        milliseconds_[kind] += ms; ++samples_[kind]; sampling_ = false;
+    }
     void range(std::uint32_t begin, std::uint32_t count) const {
         if (!count || begin > plan_.edges || count > plan_.edges-begin || count > (1u << 20))
             throw Error(ErrorCode::invalid_request, "CUDA launch range exceeds workspace/chunk bound");
@@ -86,10 +111,17 @@ private:
     static void partition(unsigned side) {
         if (side > 1) throw Error(ErrorCode::invalid_request, "Invalid graph partition");
     }
-    void sync() { checked(cuStreamSynchronize(stream_), "cuStreamSynchronize"); }
-    void launch(CUfunction function, std::uint32_t threads, void** args) {
+    void sync() {
+        checked(cuStreamSynchronize(stream_), "cuStreamSynchronize"); pending_ = 0;
+    }
+    void trim_submitted() {
+        if (++pending_ >= batch_limit_) sync();
+    }
+    void launch(CUfunction function, std::uint32_t threads, void** args, bool trim = false) {
         checked(cuLaunchKernel(function, (threads+255)/256, 1, 1, 256, 1, 1, 0, stream_, args, nullptr), "cuLaunchKernel");
-        sync(); // stop tokens are checked by orchestration between bounded launches
+        if (!sampling_) {
+            if (trim) trim_submitted(); else sync();
+        } // orchestration checks stop tokens between submissions; queue bounded to 32
     }
     void record(CUresult code) noexcept {
         if (code != CUDA_SUCCESS) {
@@ -97,9 +129,24 @@ private:
         }
     }
     void close() noexcept {
+        // Drain even when cancellation/exception leaves a partial trim batch queued.
+        // Executor dies before Workspace buffers; record asynchronous failures.
+        if (stream_) record(cuStreamSynchronize(stream_));
+        if (profile_) {
+            for (unsigned i=0;i<3;++i) std::cerr << "CUDA_PROFILE " << i << " calls=" << calls_[i]
+                << " samples=" << samples_[i] << " sampled_ms=" << milliseconds_[i] << '\n';
+            profile_ = false;
+        }
+        if (start_) { record(cuEventDestroy(start_)); start_ = nullptr; }
+        if (end_) { record(cuEventDestroy(end_)); end_ = nullptr; }
         if (stream_) { record(cuStreamDestroy(stream_)); stream_ = nullptr; }
         if (module_) { record(cuModuleUnload(module_)); module_ = nullptr; }
     }
+    unsigned batch_limit_ = 1, pending_ = 0;
+    bool profile_ = false, sampling_ = false;
+    CUevent start_ = nullptr, end_ = nullptr;
+    std::array<unsigned,3> calls_{}, samples_{};
+    std::array<double,3> milliseconds_{};
     Workspace w_;
     MemoryPlan plan_;
     std::shared_ptr<CleanupStatus> cleanup_;

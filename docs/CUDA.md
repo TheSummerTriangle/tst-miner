@@ -170,3 +170,8 @@ driver/toolchain remain a release gate; no vendor files are redistributed here.
 The first native validation above has now been performed: consult
 [CUDA-VALIDATION.md](CUDA-VALIDATION.md) for exact scope and the sanitizer blocker.
 Earlier host-only limitations describe those individual tests, not a native pass.
+
+## Phase 2B.1
+
+SM 8.6 uses bounded same-stream trimming batches; the legacy path remains
+selectable. See [trimming measurements and validation](CUDA-TRIMMING.md).

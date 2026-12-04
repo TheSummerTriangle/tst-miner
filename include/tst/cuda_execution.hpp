@@ -20,7 +20,8 @@ struct MemoryPlan {
 };
 MemoryPlan memory_plan(solver::Graph, const solver::Limits&, const SolverOptions&);
 struct Workspace { Address edges, alive, degrees, survivors, counter; };
-// All operations are synchronous, context-bound and operate only inside Workspace.
+// Operations are context-bound and operate only inside Workspace. Native trimming
+// may enqueue a bounded batch on one stream; counter and destruction drain it.
 // A CPU test executor is an emulator, never a fallback for native GPU execution.
 class Executor {
 public:
