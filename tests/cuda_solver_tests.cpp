@@ -207,6 +207,20 @@ void bounds() {
           vp.edge_bytes==4831576064ULL && vp.alive_bytes==3220963328ULL &&
           vp.total_bytes()<8589934592ULL,"V2 ping-pong memory bound");
     v2.fused_rebucket=true;invalid([&] {memory_plan({29},{},v2);});
+    SolverOptions v3; v3.v2=true; v3.staged_seeding=true;
+    const auto vp3=memory_plan({29},{},v3);
+    check(vp3.staged_seeding && vp3.device_bytes==vp.device_bytes && vp3.buckets==vp.buckets &&
+          vp3.coarse_rows==128 && vp3.coarse_cols==32 && vp3.coarse_groups==4096 &&
+          vp3.coarse_capacity==150367 && vp3.coarse_bytes==4927225856ULL &&
+          vp3.peak_device_bytes()==vp.device_bytes-vp.alive_bytes+vp3.coarse_bytes &&
+          vp3.peak_total_bytes()>8589934592ULL && vp3.peak_total_bytes()<10737418240ULL,
+          "V3 staged coarse geometry and transient peak bound");
+    const auto rp3=memory_plan({14},{},v3);
+    check(rp3.coarse_rows==128 && rp3.coarse_cols==2 && rp3.coarse_groups==256 && rp3.coarse_capacity==151,
+          "V3 reduced staged geometry");
+    v3.v2=false;invalid([&] {memory_plan({14},{},v3);});
+    SolverOptions v3x; v3x.v2=true; v3x.staged_seeding=true; v3x.fused_rebucket=true;
+    invalid([&] {memory_plan({14},{},v3x);});
     h.options.v2=true;
     limit={};limit.memory_bytes=h.solver().memory_required(job.graph,limit)-1;
     check(h.solver().solve(job,limit).status==solver::Status::memory_limit,"V2 escaped memory preflight");
@@ -408,6 +422,39 @@ private:
     unsigned side_=0;
     bool filtering_=false, overflow_=false, counts_only_=false, v2_=false;
 };
+// Captures graph keys and runs the staged/direct generation comparator after a
+// completed graph, inside on_solve_complete where the context is current.
+class StagedValidate final : public Executor {
+public:
+    explicit StagedValidate(std::unique_ptr<Executor> inner) : inner_(std::move(inner)) {}
+    void begin_graph() override { inner_->begin_graph(); first_gen_=true; }
+    ExecutionTimings timings() const override { return inner_->timings(); }
+    void generate(const c29s::Keys& k, std::uint32_t b, std::uint32_t n) override {
+        if(first_gen_){last_keys_=k;first_gen_=false;}
+        inner_->generate(k,b,n);
+    }
+    void clear_degrees(std::uint32_t b,std::uint32_t n) override {inner_->clear_degrees(b,n);}
+    void count_degrees(unsigned s,std::uint32_t b,std::uint32_t n) override {inner_->count_degrees(s,b,n);}
+    void filter(unsigned s,std::uint32_t b,std::uint32_t n) override {inner_->filter(s,b,n);}
+    void reset_counter() override {inner_->reset_counter();}
+    std::uint32_t counter() override {return inner_->counter();}
+    void compact(std::uint32_t b,std::uint32_t n) override {inner_->compact(b,n);}
+    std::uint64_t compaction_work(std::uint32_t live) const override {return inner_->compaction_work(live);}
+    void trim_round_done(std::uint32_t live,std::uint32_t chunk,std::stop_token stop) override {
+        inner_->trim_round_done(live,chunk,stop);
+    }
+    void read(std::span<algorithm::Survivor> output) override {inner_->read(output);}
+    void on_solve_complete() override {
+        try { result_=inner_->validate_staged(last_keys_); }
+        catch (...) {}
+    }
+    const StagedResult& result() const { return result_; }
+private:
+    std::unique_ptr<Executor> inner_;
+    c29s::Keys last_keys_{};
+    StagedResult result_{};
+    bool first_gen_=true;
+};
 // Opt-in native reduced test only. Never registered with CTest, never full-size.
 void native_reduced(int ordinal) {
     if (!kernels_built()) throw Error(ErrorCode::not_built, "Native CUDA test requires a toolkit build");
@@ -418,6 +465,7 @@ void native_reduced(int ordinal) {
         if (!token.stop_requested()) stop.request_stop();
     });
     SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
+    if (std::getenv("TST_CUDA_TEST_V3")) { options.v2=true; options.staged_seeding=true; }
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
@@ -462,6 +510,32 @@ void native_reduced(int ordinal) {
         check(r.status==solver::Status::memory_limit && r.statistics.survivors>1 &&
               r.candidates.empty() && !r.statistics.graphs_completed,"V2 tail overflow silently lost edges");
         tail.release_resources();
+        if (options.staged_seeding) {
+            // A one-slot coarse group must fail closed on the first flush.
+            CudaSolver coarse_fault(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+                auto fault=p; fault.coarse_capacity=1;
+                return native_executor(w,fault,cleanup);
+            });
+            rejects(ErrorCode::driver,[&] {coarse_fault.solve(solver::synthetic_job(0,18),{},stop.get_token());});
+            coarse_fault.release_resources();
+            // Exact reduced-size edge multisets, per-bucket populations and
+            // order-independent fingerprints must equal direct generation.
+            StagedValidate* sv=nullptr;
+            CudaSolver validated(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+                auto wrap=std::make_unique<StagedValidate>(native_executor(w,p,cleanup));
+                sv=wrap.get();
+                return wrap;
+            });
+            const auto vr=validated.solve(solver::synthetic_job(3,7,{18}),{32ULL*1024*1024,8000000,16},stop.get_token());
+            check(vr.status==solver::Status::complete,"staged reduced validation graph incomplete");
+            const auto& sr=sv->result();
+            check(sr.supported && sr.exact_multiset && sr.multiset_match && sr.counts_match && sr.xor_match &&
+                  sr.staged_total_edges==(1u<<18) && sr.v2_total_edges==(1u<<18),
+                  "staged reduced multiset/population/fingerprint differs from direct generation");
+            std::cout << "staged reduced validate: staged " << sr.staged_seconds << " s, direct "
+                      << sr.v2_gen_seconds << " s, exact multisets equal\n";
+            validated.release_resources();
+        }
         // Multiple input/output buckets, uneven loop tails and both orientations.
         auto medium=options;medium.trim_rounds=2;medium.survivor_capacity=262144;
         CudaSolver cross(medium,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
@@ -553,12 +627,19 @@ void native_full(int ordinal) {
     std::vector<solver::Candidate> candidates;
     std::stop_source stop;
     bool packed=false,armed=false;
-    solver::Limits limits{8589934592ULL,300000000000ULL,16};
+    const bool staged=std::getenv("TST_CUDA_TEST_V3")!=nullptr;
+    solver::Limits limits{staged ? 10737418240ULL : 8589934592ULL,300000000000ULL,16};
     for (bool enabled : {false,true}) {
         auto& capture=enabled ? bucket : control;
-        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.v2=enabled && std::getenv("TST_CUDA_TEST_V2"); options.bucketed_trimming=enabled && !options.v2 && !options.endpoint_locality && !options.fused_rebucket;
+        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.v2=enabled && std::getenv("TST_CUDA_TEST_V2"); options.staged_seeding=enabled && staged; if (options.staged_seeding) options.v2=true; options.bucketed_trimming=enabled && !options.v2 && !options.endpoint_locality && !options.fused_rebucket;
+        StagedValidate* staged_capture=nullptr;
         CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
-            return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
+            std::unique_ptr<Executor> inner=
+                std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
+            if (!options.staged_seeding) return inner;
+            auto wrap=std::make_unique<StagedValidate>(std::move(inner));
+            staged_capture=wrap.get();
+            return std::unique_ptr<Executor>(std::move(wrap));
         });
         const auto r=gpu.solve(job,limits);
         check(r.status==solver::Status::complete && r.statistics.graphs_completed==1,"full-size differential incomplete");
@@ -568,6 +649,16 @@ void native_full(int ordinal) {
         check(oracle::verify(job.pre_pow,job.nonce,r.candidates[0].edges,hash)==0,"official Swap rejected recovered proof");
         if (!enabled) candidates=r.candidates;
         else check(candidates==r.candidates,"full-size proof sets differ");
+        if (options.staged_seeding && staged_capture) {
+            const auto& sr=staged_capture->result();
+            check(sr.supported && sr.counts_match && sr.xor_match && !sr.exact_multiset &&
+                  sr.staged_total_edges==(1u<<29) && sr.v2_total_edges==(1u<<29) &&
+                  sr.staged_seconds>0 && sr.v2_gen_seconds>0,
+                  "full-size staged/direct generation populations or fingerprints differ");
+            std::cout << "staged validate: staged " << sr.staged_seconds << " s, direct " << sr.v2_gen_seconds
+                      << " s, populations " << sr.staged_total_edges << "/" << sr.v2_total_edges
+                      << ", counts+fingerprints match\n";
+        }
         gpu.release_resources();
         std::sort(capture.begin(),capture.end(),[](auto a,auto b) { return a.id<b.id; });
     }

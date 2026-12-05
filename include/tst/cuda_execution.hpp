@@ -17,17 +17,29 @@ struct SolverOptions {
     std::uint32_t chunk_edges = 1u << 20; // bounded launch/stop-check interval
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
     bool v2 = false; // checked bucket-resident endpoint pipeline; V1 remains default
+    bool staged_seeding = false; // V3 feasibility: two-level staged generation (requires v2)
 };
 struct MemoryPlan {
     bool v2 = false;
+    bool staged_seeding = false; // V3 staged generation; persistent layout equals V2
     unsigned local_bits = 0, capacity_a = 0, capacity_b = 0, hash_slots = 0;
-    std::uint64_t edge_bytes = 0, alive_bytes = 0;
+    unsigned coarse_rows = 0, coarse_cols = 1, coarse_capacity = 0;
+    std::uint64_t edge_bytes = 0, alive_bytes = 0, coarse_bytes = 0;
     bool fused_rebucket = false; // fuse next histogram into direct endpoint filter
     bool endpoint_locality = false;
     std::uint32_t edges = 0, survivor_capacity = 0;
     std::uint32_t buckets = 0; // zero selects dense control; 4096 node IDs per bucket
+    std::uint32_t coarse_groups = 0;
     std::uint64_t degree_bytes = 0, device_bytes = 0, host_bytes = 0;
     std::uint64_t total_bytes() const { return device_bytes + host_bytes; }
+    // Transient generation peak: the coarse stage replaces the (deferred) trim
+    // buffer during seeding; the two never coexist.
+    std::uint64_t peak_device_bytes() const {
+        return staged_seeding ? device_bytes - alive_bytes + coarse_bytes : device_bytes;
+    }
+    std::uint64_t peak_total_bytes() const {
+        return staged_seeding ? peak_device_bytes() + host_bytes : total_bytes();
+    }
 };
 MemoryPlan memory_plan(solver::Graph, const solver::Limits&, const SolverOptions&);
 struct Workspace { Address edges, alive, degrees, survivors, counter; };
@@ -46,6 +58,18 @@ struct Gen2dResult {
     std::uint64_t vram_bytes = 0;
     bool hashes_match = false, counts_match = false, supported = false;
 };
+// V3 staged-generation comparator: runs staged and direct V2 generation on the
+// same keys and compares per-bucket populations, an order-independent XOR
+// fingerprint and (on bounded sizes) exact sorted edge multisets.
+struct StagedResult {
+    double staged_seconds = 0, v2_gen_seconds = 0;
+    unsigned long long staged_xor_hash = 0, v2_xor_hash = 0;
+    std::uint32_t staged_total_edges = 0, v2_total_edges = 0;
+    std::uint32_t buckets = 0, coarse_groups = 0, coarse_capacity = 0;
+    std::uint64_t coarse_bytes = 0;
+    bool counts_match = false, multiset_match = false, xor_match = false;
+    bool exact_multiset = false, supported = false;
+};
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -63,6 +87,7 @@ public:
     virtual void trim_round_done(std::uint32_t, std::uint32_t, std::stop_token) {}
     virtual void read(std::span<algorithm::Survivor>) = 0;
     virtual Gen2dResult validate_gen2d(const c29s::Keys&) { return {}; }
+    virtual StagedResult validate_staged(const c29s::Keys&) { return {}; }
     // Called inside session->with_context() after a graph completes. Used by
     // gen2d capture wrapper to run validate_gen2d while the context is current.
     virtual void on_solve_complete() {}
@@ -71,5 +96,6 @@ using ExecutorFactory = std::function<std::unique_ptr<Executor>(
     const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>)>;
 std::unique_ptr<Executor> native_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
 std::unique_ptr<Executor> v2_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
+std::unique_ptr<Executor> v3_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>);
 bool kernels_built() noexcept;
 } // namespace tst::cuda

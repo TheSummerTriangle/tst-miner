@@ -59,13 +59,15 @@ void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--v2] [--gen2d] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
+                 "  [--v2] [--v3] [--gen2d] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
                  "--plan queries no driver. Execution accepts bits 6..14, or 29 with\n"
                  "--allow-full-size and explicit sufficient budgets. Maximum batch timeout 600000 ms; work/memory limits are per graph.\n"
-                 "Hardware is unverified. Reduced proofs are not mainnet validation.\n"
+                 "--v3 selects staged two-level seeding on the V2 pipeline; full size needs a\n"
+                 "larger --memory-bytes budget for its transient coarse stage. Hardware is\n"
+                 "unverified. Reduced proofs are not mainnet validation.\n"
                  "Exit: 0 complete/plan, 1 backend error, 2 bad arguments, 3 bounded partial.\n";
 }
 }
@@ -73,12 +75,13 @@ int main(int argc, char** argv) {
     using namespace tst;
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
-        bool v2 = false, gen2d = false;
+        bool v2 = false, gen2d = false, v3 = false;
         bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false, endpoint_locality = false, fused_rebucket = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
             if (name == "--v2") { if(v2) throw std::invalid_argument("duplicate flag"); v2=true; continue; }
+            if (name == "--v3") { if(v3) throw std::invalid_argument("duplicate flag"); v3=true; continue; }
             if (name == "--gen2d") { if(gen2d) throw std::invalid_argument("duplicate flag"); gen2d=true; continue; }
             if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof" || name == "--bucketed" || name == "--endpoint-locality" || name == "--fused-rebucket") {
                 bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : name == "--bucketed" ? bucketed : name == "--endpoint-locality" ? endpoint_locality : name == "--fused-rebucket" ? fused_rebucket : stop_after_proof;
@@ -108,7 +111,9 @@ int main(int argc, char** argv) {
         if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
             throw std::invalid_argument("invalid graph count or nonce range");
         if (gen2d && !v2) throw std::invalid_argument("--gen2d requires --v2");
-        cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket;
+        if (v3) { v2 = true; }
+        if (gen2d && v3) throw std::invalid_argument("--gen2d selects the direct V2 generation comparator; it cannot be combined with --v3");
+        cuda::SolverOptions options; options.v2=v2; options.staged_seeding=v3; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket;
         if (bucketed && (endpoint_locality || fused_rebucket)) throw std::invalid_argument("select one experimental bucket layout");
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
         options.trim_rounds = small("--trim-rounds", 64, 256);
@@ -121,7 +126,13 @@ int main(int argc, char** argv) {
         if (plan_only) {
             std::cout << "{\"device_payload_bytes\":" << plan.device_bytes << ",\"host_payload_bound_bytes\":" << plan.host_bytes
                       << ",\"total_payload_bound_bytes\":" << plan.total_bytes()
-                      << ",\"driver_overhead_included\":false,\"hardware_verified\":false}\n";
+                      << ",\"driver_overhead_included\":false,\"hardware_verified\":false";
+            if (plan.staged_seeding)
+                std::cout << ",\"v3\":true,\"transient_coarse_bytes\":" << plan.coarse_bytes
+                          << ",\"peak_device_payload_bytes\":" << plan.peak_device_bytes()
+                          << ",\"peak_total_payload_bytes\":" << plan.peak_total_bytes()
+                          << ",\"coarse_groups\":" << plan.coarse_groups << ",\"coarse_capacity\":" << plan.coarse_capacity;
+            std::cout << "}\n";
             return 0;
         }
         // Deadline is cooperative: synchronous driver calls cannot be preempted.
@@ -173,6 +184,7 @@ int main(int argc, char** argv) {
                       << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
                       << ",\"bucketed\":" << (bucketed || endpoint_locality || fused_rebucket ? "true" : "false")
                       << ",\"v2\":" << (v2 ? "true" : "false")
+                      << ",\"v3\":" << (v3 ? "true" : "false")
                       << ",\"fused_rebucket\":" << (fused_rebucket ? "true" : "false")
                       << ",\"endpoint_locality\":" << (endpoint_locality || fused_rebucket ? "true" : "false")
                       << ",\"graph_index\":" << index << ",\"seed\":" << get("--seed",0) << ",\"nonce\":" << job.nonce

@@ -83,9 +83,9 @@ if(TST_ENABLE_CUDA)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/cuda/kernels.cu" -o "${ptx_dir}/tst_cuda.ptx"
         COMMAND "${CMAKE_COMMAND}" "-DINPUT=${ptx_dir}/tst_cuda.ptx"
             "-DOUTPUT=${ptx_dir}/tst_cuda_ptx.hpp" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedPtx.cmake"
-        DEPENDS src/cuda/kernels.cu src/cuda/v2_kernels.cuh include/tst/detail/cuda_algorithm.hpp cmake/EmbedPtx.cmake
+        DEPENDS src/cuda/kernels.cu src/cuda/v2_kernels.cuh src/cuda/v3_seed.cuh include/tst/detail/cuda_algorithm.hpp cmake/EmbedPtx.cmake
         BYPRODUCTS "${ptx_dir}/tst_cuda.ptx" VERBATIM)
-    target_sources(tst_cuda PRIVATE src/cuda/executor.cpp src/cuda/v2_executor.cpp "${ptx_dir}/tst_cuda_ptx.hpp")
+    target_sources(tst_cuda PRIVATE src/cuda/executor.cpp src/cuda/v2_executor.cpp src/cuda/v3_executor.cpp "${ptx_dir}/tst_cuda_ptx.hpp")
     target_include_directories(tst_cuda PRIVATE "${ptx_dir}")
     target_compile_definitions(tst_cuda PRIVATE TST_CUDA_PTX_ARCH=${TST_CUDA_ARCHITECTURE})
     target_link_libraries(tst_cuda PRIVATE CUDA::cuda_driver)

@@ -6,6 +6,7 @@
 #include "tst/cuda_execution.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -40,6 +41,8 @@ private:
 void validate(solver::Graph graph, const solver::Limits& limits, const SolverOptions& options) {
     if (options.v2 && (options.bucketed_trimming || options.endpoint_locality || options.fused_rebucket))
         throw std::invalid_argument("V2 cannot be combined with V1 experiments");
+    if (options.staged_seeding && !options.v2)
+        throw std::invalid_argument("staged seeding requires the V2 pipeline");
     if (graph.edge_bits < 6 || graph.edge_bits > 29)
         throw std::invalid_argument("CUDA development graph bits must be 6..29");
     if (!limits.work_steps || !limits.max_solutions || limits.max_solutions > 64)
@@ -164,6 +167,26 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
         while (plan.hash_slots<2*plan.survivor_capacity) plan.hash_slots*=2;
         plan.degree_bytes=8ULL*plan.hash_slots+8ULL*plan.buckets+4;
         plan.device_bytes=plan.edge_bytes+plan.alive_bytes+plan.degree_bytes+12ULL*plan.survivor_capacity+4;
+        if (options.staged_seeding) {
+            // Two-level staged seeding (V3 feasibility): a transient coarse stage
+            // keyed by the top row bits replaces the per-edge global scatter. The
+            // coarse rows must keep every block's destination magazine table within
+            // one fine-bucket span of 256 entries, and the deferred trim buffer
+            // never coexists with the coarse region.
+            plan.staged_seeding=true;
+            const auto row_bits=std::min(7u,graph.edge_bits-1u);
+            plan.coarse_rows=1u<<row_bits;
+            const unsigned row_shift=graph.edge_bits-row_bits;
+            if (row_shift>plan.local_bits+8u)
+                throw std::invalid_argument("staged seeding geometry exceeds the magazine bound");
+            plan.coarse_cols=std::max(1u,std::min(32u,plan.edges/(64u*plan.coarse_rows)));
+            plan.coarse_groups=plan.coarse_rows*plan.coarse_cols;
+            const auto mean=static_cast<unsigned long long>(plan.edges)/plan.coarse_groups;
+            const auto deviation=static_cast<unsigned long long>(std::sqrt(static_cast<double>(mean))+0.5);
+            // Fail-closed headroom: V2's 12.5% plus eight Poisson deviations.
+            plan.coarse_capacity=static_cast<unsigned>(mean+mean/8+8*deviation+16-1);
+            plan.coarse_bytes=8ULL*plan.coarse_groups*plan.coarse_capacity;
+        }
     }
     return plan;
 }
@@ -188,7 +211,10 @@ struct Resources {
           session=std::make_unique<Session>(std::move(driver),options.ordinal,
               AllocationPolicy{p.device_bytes,options.reserve_bytes},stop,cleanup); }
         { Timer timer{stats.allocation_seconds};
-          edges=session->allocate(p.edge_bytes,stop); alive=session->allocate(p.alive_bytes,stop);
+          edges=session->allocate(p.edge_bytes,stop);
+          // Staged seeding defers the trim buffer to the executor: the transient
+          // coarse region replaces it during generation and the two never coexist.
+          if (!p.staged_seeding) alive=session->allocate(p.alive_bytes,stop);
           degrees=session->allocate(p.degree_bytes,stop);
           survivors=session->allocate(12ULL*p.survivor_capacity,stop); counter=session->allocate(4,stop); }
         { Timer timer{stats.initialization_seconds};
@@ -250,15 +276,15 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
     try {
         Control control(limits, stop, result);
         control.check();
-        if (plan.total_bytes() > limits.memory_bytes || plan.total_bytes() > std::numeric_limits<std::size_t>::max())
+        if (plan.peak_total_bytes() > limits.memory_bytes || plan.peak_total_bytes() > std::numeric_limits<std::size_t>::max())
             throw Halt{solver::Status::memory_limit};
         if (plan.edges > limits.work_steps) throw Halt{solver::Status::work_limit};
         result.candidates.reserve(limits.max_solutions);
         const auto slots = result.candidates.capacity()*sizeof(solver::Candidate);
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
-            slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
+            slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.peak_total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
+        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.staged_seeding!=plan.staged_seeding || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }
@@ -382,6 +408,14 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
 #ifndef TST_HAS_CUDA
 bool kernels_built() noexcept { return false; }
 std::unique_ptr<Executor> native_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>) {
+    throw Error(ErrorCode::not_built, "CUDA kernels were not built");
+}
+// Disabled-build stubs keep the gen2d/staged CLI factories linkable; the
+// pre-existing missing v2 stub broke CPU-only tst-cuda-solve links.
+std::unique_ptr<Executor> v2_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>) {
+    throw Error(ErrorCode::not_built, "CUDA kernels were not built");
+}
+std::unique_ptr<Executor> v3_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>) {
     throw Error(ErrorCode::not_built, "CUDA kernels were not built");
 }
 #endif

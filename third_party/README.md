@@ -177,3 +177,25 @@ identical to the two-pass `generate_block` pattern already adapted from the
 admitted Tromp `SeedA` baseline. No new upstream file, binary, PTX or algorithm
 is introduced. The existing GPL-2.0-or-later election, attribution notices and
 all capacity/overflow/correctness gates are unchanged.
+
+## Phase 2H.2 V3 staged seeding admission
+
+`src/cuda/v3_seed.cuh` adapts the `SeedA`/`SeedB` staged magazine structure from
+Tromp `src/cuckaroo/mean.cu` at the already admitted pinned revision
+`558528250f981e900e9d1b1d3fd87a741a54e6e5` (Jiri Vadura/photon and John Tromp,
+2018–2020; GPL-2.0-or-later alternative selected, unchanged from Phase 2D).
+What is adapted: source-partitioned generation (each block hashes only its own
+edge range), per-row shared-memory magazines with flush-on-fill, per-group
+index reservations for coarse and fine destinations, and coalesced burst flushes.
+Deliberate documented divergences, all fail-closed: upstream's clamped magazine
+slots, clamped group tickets and zero-padded tail flushes silently lose
+records; this adaptation instead sets a sticky error and discards the graph,
+reserves exactly the records it copies (no overcounted populations, no
+null-record skipping), preserves zero endpoints and duplicate multiplicities,
+generalizes the second stage from upstream's 6-bit columns to the full 15-bit
+V2 bucket span, and makes flush copies warp-collective so coalescing never
+depends on ticket alignment. Hash-chain arithmetic is the already-admitted
+`cuda_algorithm.hpp` two-pass streaming, unchanged. `src/cuda/v3_executor.cpp`,
+layout/plan/CLI/test glue and the verbatim-copied V2 trim/hash/recover
+orchestration are project code. No new upstream file, binary, PTX or fee
+controller is imported.

@@ -23,8 +23,16 @@ checks += 2
 v2 = json.loads(run(['--plan', '--v2', '--edge-bits', '29'], 0).stdout)
 assert v2['total_payload_bound_bytes'] < 8*1024**3
 checks += 1
+v3 = json.loads(run(['--plan', '--v3', '--edge-bits', '29'], 0).stdout)
+assert 4*1024**3 < v3['transient_coarse_bytes'] < 5*1024**3
+assert 8*1024**3 < v3['peak_device_payload_bytes'] < 10*1024**3
+assert v3['device_payload_bytes'] == v2['device_payload_bytes']
+assert v3['peak_total_payload_bytes'] > 8*1024**3
+checks += 2
 for flag in ['--bucketed', '--endpoint-locality', '--fused-rebucket', '--v2']:
     run(['--plan', '--v2', flag], 2)
+for flag in ['--bucketed', '--endpoint-locality', '--fused-rebucket', '--v3', '--gen2d']:
+    run(['--plan', '--v3', flag], 2)
 assert 'not-built:'  in run(['--run'], 1).stderr
 r = json.loads(run(['--run', '--memory-bytes', '1'], 3).stdout)
 assert r['status'] == 'memory_limit' and r['graphs_started'] == 0 and not r['candidates']
