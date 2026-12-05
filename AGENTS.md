@@ -64,30 +64,30 @@
 
 ## Current checkpoint
 
-Phase 3D.5 complete on phase3d/opencl-generation-efficiency from ac03ade.
+Phase 3E.1 complete on phase3e/opencl-compute-architecture from f96273f.
 Control remains --batched --early-trim --hash-batch --kernel-efficiency
 --pipeline --shard-indexing, with the accepted 1.00808 graphs/s baseline.
-Prior profiles put generation (0.280003 s device) ahead of deferred recovery
-(0.207315 s) and CPU cycle recovery (0.098556 s), making SipHash generation
-the largest non-trimming stage. A bounded experiment staged each chained
-64-hash block in 32,256 bytes of per-workgroup LDS with 64-thread groups,
-replacing the per-lane private 528-byte hash array (--hash-lds, requiring all
-accepted flags). Static gfx900 code removed scratch entirely: generation 73
-VGPR/100 SGPR/0 scratch and recovery 64 VGPR/100 SGPR/0 scratch, but the LDS
-footprint limited residency to two 64-thread groups per CU.
+The NVIDIA V2.2 two-pass streaming SipHash technique at 51f1d73 was studied
+and compared with AMD. AMD stores the 64-hash block in scratch rather than
+VGPRs, so removing it does not unlock NVIDIA's register-limited occupancy
+gain; the direct Phase 3C.3 replay had already regressed recovery.
 
-The AB screen pair at nonces 41 and 42 regressed complete-graph throughput
-from 0.983826 to 0.732349 graphs/s (-25.56%). Generation rose from 0.275 s
-to 0.370 s and recovery from 0.208 s to 0.474 s; trimming was unchanged.
-Survivor counts matched exactly (132,054 and 122,091) with valid nonce-41
-proofs and every graph complete, so occupancy and LDS latency, not
-correctness, lost the screen. The prototype was removed.
+A bounded persisted-final experiment streamed generation twice into a 64 MiB
+device table (8 bytes per 64 edges) and replayed recovery once against the
+stored final, with no per-thread hash array and no recovery recompute. The
+three-pair AB BA AB screen improved generation by 7.48% and recovery by 2.44%
+(medians), but complete-graph throughput rose only 2.63% median (paired changes
++3.80%, +2.63%, +0.07%), below the 5% gate. Trimming (0.43 s) was unchanged and
+dominates the remaining gap. The prototype was removed.
 
-Reduced native validation passed 128 assertions at bits 10/12/15/16/17 with
-the prototype. Peak VRAM was 7,889,813,504 bytes; maximum labelled
-temperature 37 C and the independent fan held 2359-2375 rpm. Frontier was not
-used and no live mining, hardware tuning, main merge, NVIDIA or infrastructure
-change was made. Historical mainnet fixture gate remains OPEN.
+Reduced native validation passed 129 assertions at bits 10/12/15/16/17 with
+exact survivor/proof parity, cancellation, overflow and reuse. All 18 screen
+graphs completed with 132,054/122,091 survivors and a valid nonce-41 proof.
+Peak VRAM was 7,896,363,008 bytes; maximum labelled temperature 42 C and the
+independent fan held 2358-2378 rpm. Frontier inference was not used and no live
+mining, hardware tuning, main merge, NVIDIA or infrastructure change was made.
+Historical mainnet fixture gate remains OPEN.
 
-See benchmarks/phase3d5-opencl-hash-lds.json. Commit, push and stop.
+See docs/AMD-COMPUTE-ARCHITECTURE.md and
+benchmarks/phase3e1-opencl-hash-finals-screen.json. Commit, push and stop.
 Further optimization or benchmarking requires a new assignment.
