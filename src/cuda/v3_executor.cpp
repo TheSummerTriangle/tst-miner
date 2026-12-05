@@ -80,7 +80,7 @@ public:
                       &coarse_,&coarse_counts_,&p_.coarse_capacity,&coarse_row_shift_,&p_.coarse_rows,
                       &p_.coarse_cols,&error_};
         launch(seed_a_,(count/64+255)/256,args);
-        if(stage_times) { sync(); stage_a_+=std::chrono::duration<double>(Clock::now()-t_alloc0).count(); }
+        if(stage_times) { sync(); const double chunk_total=std::chrono::duration<double>(Clock::now()-t_alloc0).count(); stage_a_+=chunk_total; stage_last_=chunk_total; }
         if(begin+count==p_.edges) {
             void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&src_,&in_counts_,
                            &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
@@ -88,8 +88,9 @@ public:
             launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);
             sync(); // drain before releasing the coarse region
             if(stage_times) {
-                stage_b_+=std::chrono::duration<double>(Clock::now()-t_alloc0).count()-stage_a_;
-                std::fprintf(stderr,"v3 stages: seed_a %.6f s, seed_b %.6f s (graph done)\n",stage_a_,stage_b_);
+                const double total=std::chrono::duration<double>(Clock::now()-t_alloc0).count();
+                std::fprintf(stderr,"v3 stages: seed_a %.6f s, seed_b %.6f s (graph done)\n",
+                             stage_a_-stage_last_,total-stage_last_);
                 stage_a_=stage_b_=0;
             }
             checked(cuMemFree(static_cast<CUdeviceptr>(coarse_)),"V3 coarse free");coarse_=0;
@@ -182,6 +183,10 @@ public:
         c29s::Keys k=keys;
         unsigned mask=p_.edges-1;
         Address accum=coarse_counts_+4ULL*p_.coarse_groups;
+        // The completed graph no longer reads buffer A/B or the endpoint hash;
+        // releasing the trim buffer lets the transient coarse stage fit at full
+        // size. The next graph's generation re-allocates it lazily.
+        if (b_) { sync(); checked(cuMemFree(static_cast<CUdeviceptr>(b_)),"V3 validate trim buffer release"); b_=0; }
         std::vector<std::uint64_t> pairs_a,pairs_b;
         std::vector<unsigned> counts_a(p_.buckets),counts_b(p_.buckets);
         // Pass 1: staged two-level generation into buffer A.
@@ -299,7 +304,7 @@ private:
     Address coarse_=0,coarse_counts_=0,b_=0;
     unsigned coarse_row_shift_=0;
     unsigned seed_splits_=32; // seed_b blocks per coarse group
-    double stage_a_=0,stage_b_=0;
+    double stage_a_=0,stage_b_=0,stage_last_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
     c29s::Keys keys_{};ExecutionTimings timings_{};
