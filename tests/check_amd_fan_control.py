@@ -18,6 +18,13 @@ class FanTests(unittest.TestCase):
             self.assertTrue(102 <= fan.curve(dict(edge=t,junction=t,mem=t)) <= 255)
         self.assertEqual(fan.curve(dict(edge=50,junction=90,mem=60)),255)
         self.assertEqual(fan.curve(dict(edge=50,junction=60,mem=80)),255)
+    def test_quantized_readback_accepted(self):
+        # Write/readback pairs measured on Deneb's 1002:687f (Linux 7.0 amdgpu).
+        for written, observed in ((102,102),(110,109),(128,126),(153,153),(179,177),
+                                  (204,204),(230,228),(255,255),(200,198),(140,139)):
+            self.assertTrue(fan.readback_ok(written,observed))
+        for written, observed in ((128,34),(255,102),(102,255),(140,130)):
+            self.assertFalse(fan.readback_ok(written,observed))
     def test_invalid_sensors(self):
         for values in ({},dict(edge=0,junction=50,mem=50),dict(edge=50,junction=150,mem=50)):
             with self.assertRaises(ValueError):fan.curve(values)

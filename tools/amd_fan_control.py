@@ -17,6 +17,14 @@ import signal
 import time
 
 LABELS = ('edge', 'junction', 'mem')
+# AMDGPU Vega10 reports pwm1 from the live FDO duty register rescaled through
+# FMAX_DUTY100, so a correct write reads back up to two counts lower (measured on
+# 1002:687f: 110->109, 128->126, 179->177, 230->228). Larger differences mean the
+# write did not take effect or another writer owns the fan.
+PWM_READBACK_TOLERANCE = 3
+# Consecutive out-of-tolerance readbacks (one per second) before abandoning manual
+# control and restoring firmware automatic mode via the normal exit path.
+PWM_MISMATCH_LIMIT = 5
 
 
 def curve(temperatures):
@@ -64,6 +72,10 @@ def temperatures(found):
         if not 0 < result[name] < 150 or not 50 <= critical[name] <= 125:
             raise ValueError('invalid temperature/critical sensor')
     return result, critical
+
+
+def readback_ok(commanded, observed):
+    return abs(observed - commanded) <= PWM_READBACK_TOLERANCE
 
 
 def publish(path, state):
@@ -119,6 +131,7 @@ def main():
         signal.signal(signal.SIGINT, stop)
         publish(marker,dict(pci_bus=args.pci_bus,mode=2,pwm=original_pwm))
         previous = curve(initial)
+        mismatches = 0
         try:
             (hwmon / 'pwm1_enable').write_text('1')
             while not stopping:
@@ -135,14 +148,24 @@ def main():
                         fault = 'fan tachometer invalid or stalled';requested = 255
                 except (OSError, ValueError, RuntimeError) as error:
                     values, rpm, requested, fault = {}, 0, 255, str(error)
+                if mismatches:
+                    requested = 255  # fail safe while the last write is unconfirmed
                 # Raise immediately; fall at most ~3 percentage points per second.
                 pwm = max(102, requested, previous - 8)
                 (hwmon / 'pwm1').write_text(str(pwm))
-                if int((hwmon / 'pwm1').read_text()) != pwm:
-                    raise RuntimeError('PWM readback mismatch')
+                observed = int((hwmon / 'pwm1').read_text())
+                if readback_ok(pwm, observed):
+                    mismatches = 0
+                else:
+                    mismatches += 1
+                    fault = f'PWM readback {observed} outside tolerance of commanded {pwm}'
+                    if mismatches >= PWM_MISMATCH_LIMIT:
+                        raise RuntimeError(fault + '; restoring firmware fan control')
                 previous = pwm
-                publish(status, dict(pci_bus=args.pci_bus, monotonic=time.monotonic(), healthy=fault is None,
-                                     fault=fault, fan_rpm=rpm, pwm=pwm, temperatures_c=values))
+                publish(status, dict(pci_bus=args.pci_bus, controller='tst-amd-fan', mode=1,
+                                     monotonic=time.monotonic(), healthy=fault is None, fault=fault,
+                                     fan_rpm=rpm, pwm=pwm, pwm_readback=observed,
+                                     target_pct=round(pwm * 100 / 255, 1), temperatures_c=values))
                 time.sleep(1)
         finally:
             restore_owned(hwmon,marker,status,args.pci_bus)

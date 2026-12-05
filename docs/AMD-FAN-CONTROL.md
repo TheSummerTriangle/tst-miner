@@ -28,6 +28,23 @@ vendor critical limits were edge/junction/memory **85/105/95 C**, with emergency
 limits **90/110/100 C**. The supervisor stops at **80/85/85 C**. Vendor limits were
 not changed; physical emergency trips were not deliberately triggered.
 
+## PWM readback on Vega10
+
+On AMDGPU Vega10 (`1002:687f`, Linux 7.0) `pwm1` reads back the live FDO duty
+register rescaled through `FMAX_DUTY100`, not the written value. Measured on
+Deneb's card: writes of 110, 128, 179, 230, 200 and 140 read back as 109, 126,
+177, 228, 198 and 139; 102, 153, 204 and 255 round-trip exactly. The original
+strict equality check therefore raised `PWM readback mismatch` whenever the
+curve requested anything above 40%, so the controller crash-looped, falling back
+to firmware mode and restarting each time, exactly when extra cooling was needed.
+
+The controller now accepts a readback within 3 counts. A larger difference is
+published as an unhealthy fault and forces 100% on the next cycle. After 5
+consecutive mismatches it exits, which restores firmware automatic mode.
+`StartLimitBurst=10` per 600 s keeps a persistently failing controller stopped
+in firmware mode instead of flapping. The status file also publishes
+`controller`, `mode`, `pwm_readback` and `target_pct` for fleet telemetry.
+
 ## Authorized installation and restoration
 
 This phase installed and enabled one new systemd instance on the verified
