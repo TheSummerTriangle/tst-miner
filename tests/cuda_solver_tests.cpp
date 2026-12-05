@@ -338,6 +338,7 @@ public:
     void read(std::span<algorithm::Survivor> output) override {
         inner_->read(output); if(capture_) capture_->assign(output.begin(),output.end());
     }
+    void on_solve_complete() override { inner_->on_solve_complete(); }
 private:
     std::unique_ptr<Executor> inner_;
     std::stop_source& stop_;
