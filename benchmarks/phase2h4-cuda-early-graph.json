@@ -1,0 +1,54 @@
+{
+  "phase": "2H.4 CUDA early graph architecture",
+  "accepted_base": "de1cd4f",
+  "decision": "Retain standalone research probe. Reject this fused layout for the accepted solver due to stage slowdown and reduced per-bucket capacity.",
+  "hardware": "NVIDIA GeForce RTX 3080 12 GB, SM 8.6, Windows, driver 621.01, CUDA 13.5 / MSVC Release, stock settings",
+  "accepted_reference": {
+    "steady_graphs_per_second": 3.5308,
+    "batch_graphs_per_second": 3.3187,
+    "steady_graph_ms": 283.22,
+    "trimming_ms": 159.09,
+    "gpu_recovery_ms": 19.4,
+    "device_payload_bytes": 8060141576,
+    "first_eight_passes_ms_historical_nonce_41_curve": 116.728
+  },
+  "fixture": { "synthetic": true, "seed": 0, "nonce": 41, "edge_bits": 29 },
+  "measurement_scope": "CUDA events from resets through generation and completion of the first trim. Host-side exact comparison is outside event timing. Matched trial uses the same allocations as the control for timing, aliasing the input arena. Isolated trial allocates only the smaller arena and V destination.",
+  "binary_sha256": {
+    "matched_screen": "1b6761eee51151aa87e762a6d86dcbe1b1c73b7304fc5e1ce8a0c2fce56c2dab",
+    "isolated_trial_and_memcheck": "2e207d4e590c7232b54ba6997129ac8b247133e84c8d304bd065f2bf602661a4"
+  },
+  "matched_pairs": [
+    { "order": "control-first", "control_generation_ms": 102.972, "control_total_ms": 159.784, "trial_total_ms": 258.503 },
+    { "order": "trial-first", "control_generation_ms": 102.965, "control_total_ms": 159.720, "trial_total_ms": 258.008 },
+    { "order": "control-first", "control_generation_ms": 103.403, "control_total_ms": 160.214, "trial_total_ms": 258.598 }
+  ],
+  "median_paired_penalty_ms": 98.384,
+  "exact_first_pass_records": 339360477,
+  "second_pass_records": 159006607,
+  "second_pass_largest_bucket": 5211,
+  "stage_device_payload_bytes": { "control": 8052801544, "trial": 5368709128 },
+  "isolated_trial": {
+    "total_ms": [258.536, 258.470, 258.161],
+    "hypothetical_device_payload_bytes_with_accepted_tail_buffers": 5376049160
+  },
+  "gpu_monitor": {
+    "thermal_stop_c": 80,
+    "matched": { "exit_code": 0, "watchdog_seconds": 90, "wall_seconds": 40.2225428, "samples": 161, "sampled_peak_mib": 7876, "peak_temp_c": 34.53, "after_mib": 0 },
+    "isolated": { "exit_code": 0, "watchdog_seconds": 45, "wall_seconds": 1.3858344, "samples": 6, "sampled_peak_mib": 5316, "peak_temp_c": 31.91, "after_mib": 0 }
+  },
+  "checks": {
+    "whole_graph_pass_one": "Exact sorted per-bucket endpoint multisets, including multiplicities, match at 16 and 29 bits",
+    "whole_graph_pass_two": "Exact per-bucket population parity at 16 and 29 bits using the recycled witness allocation",
+    "adversarial": "1024 identical edge occurrences, one singleton, a two-edge nonparallel group, and a forced checked reservation overflow",
+    "single_vertex_model": "194085 legal linearizations through degree six",
+    "compute_sanitizer": "Reduced 16-bit probe and forced overflow under memcheck, zero findings",
+    "historical_mainnet_fixture_gate": "OPEN"
+  },
+  "audit": {
+    "full_nonce_domain_gpu_recovery_present": true,
+    "empty_tail_still_sweeps": true,
+    "nonempty_tail_requires_original_ids": true
+  },
+  "limits": "One full-size fixture, stage experiment through pass two. Solver-level throughput, complete proofs, and job cancellation were outside the standalone probe."
+}

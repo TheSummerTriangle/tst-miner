@@ -12,16 +12,15 @@ The CPU cycle-search stage runs the synchronous DFS proof recovery after the
 GPU has finished: ~62 ms of a ~342 ms graph, during which the GPU is idle. The
 accepted AMD OpenCL solver (commit `2cb6437`, `docs/AMD-DEFERRED-RECOVERY.md`)
 gained **+17.78%** by deferring a comparable step, but its mechanism is an
-eager full-range ID sweep of the whole graph. CUDA already goes further: V2
-trimming emits compact survivor endpoint records, so recovery is a
-survivor-bounded DFS, not a sweep. The remaining cost is the CPU search itself
-on an idle GPU — pure host/GPU serialization, not redundant GPU work.
+eager full-range ID sweep of the whole graph. CUDA V2 also regenerates the full
+nonce domain on the GPU and probes a table of survivor endpoints to recover IDs.
+The CPU DFS operates on the compact recovered records and accounts for the host
+serialization addressed here. The [Phase 2H.4 source audit](CUDA-EARLY-GRAPH.md)
+traces the GPU sweep and its empty-tail case.
 
-Screening rejected repeated-sweep designs (the survivor-bounded DFS is already
-narrower than the AMD sweep), hardware tuning and any change that alters kernel
-bytes. The only credible double-digit path was **bounded CPU/GPU concurrency**:
-copy the compact survivors into solver-owned host buffers and run the exact
-unchanged DFS on one worker thread while the next graph's GPU stages proceed.
+Screening selected bounded CPU/GPU concurrency. The solver copies compact
+survivors into solver-owned host buffers and runs the exact DFS on one worker
+thread while the next graph's GPU stages proceed.
 This is additive host memory only (46 bytes per survivor-capacity slot,
 ~12 MB), no extra VRAM.
 

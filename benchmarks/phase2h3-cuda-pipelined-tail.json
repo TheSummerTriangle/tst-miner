@@ -12,7 +12,7 @@
   "cpu_search_ms_per_graph": 62,
   "graph_ms": 342,
   "amd_reference": "commit 2cb6437, docs/AMD-DEFERRED-RECOVERY.md, +17.78% via deferred eager full-range sweep",
-  "cuda_relation": "CUDA V2 recovery is already survivor-bounded (not a full sweep); the remaining cost is the CPU DFS on an idle GPU, so the transferable concept is CPU/GPU overlap, not the AMD sweep.",
+  "cuda_relation": "CUDA V2 regenerates the full nonce domain on the GPU to recover survivor IDs. The CPU DFS operates on the compact recovered records. The 2H.3 change overlaps that CPU DFS with the next graph's GPU work.",
   "selected_mechanism": "copy compact survivors into solver-owned host buffers; run the identical DFS on one worker thread during the next graph's GPU stages; GPU workspace reused immediately; zero extra VRAM."
  },
  "harvest_defect": {
