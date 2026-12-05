@@ -64,22 +64,23 @@
 
 ## Current checkpoint
 
-Phase 3D.2 complete on phase3d/opencl-memory-efficiency from accepted c6f90bd.
+Phase 3D.3 complete on phase3d/opencl-trimming-efficiency from faae883.
 Control remains --batched --early-trim --hash-batch --kernel-efficiency
---pipeline --shard-indexing. One bounded offline Vega 64 experiment packed
-11-bit recovery tags into existing table entries to skip mismatched tail
-loads. All three recovery stages improved (median 0.203993 to 0.194753 s).
-Complete-graph pairs changed +0.21%, +0.76%, -1.03% (median +0.37%).
-Whole-arm PPT does not establish energy per graph. Prototype removed.
+--pipeline --shard-indexing, with the accepted 1.00808 graphs/s baseline.
+Prior Vega 64 profiles measured 0.324985 s of trimming, including 0.130708 s
+for the first dispatch. A bounded experiment selected the destination shard
+address per lane before issuing one survivor store. Trim wall time improved
+2.50% and 1.63%. Complete-graph throughput changed +2.23% and -0.61% in two
+alternating pairs. The prototype missed the screen and was removed.
 
-126 reduced, 43 control and 63 tagged full assertions passed, including
-overflow, exact 132054 survivors with accepted checksum, official nonce-41
-proof, cancellation and exact reuse. One-second gate preserved. Six native
-and eight SDK-disabled focused CTests passed. Supervised offline run kept
-thermal limits, healthy independent fan, stock auto policy, Frontier inference
-and offline isolation. Idle VRAM returned to 8,355,840 bytes. Historical mainnet
-fixture gate remains OPEN. No hardware tuning, live mining, main merge,
-NVIDIA or infrastructure changes.
+All 12 supervised offline graphs completed with matching survivor counts
+and valid nonce-41 proofs in the solver's CPU verifier. The byte-identical
+accepted solver retains prior exact-survivor, official Swap proof, overflow,
+cancellation and reuse validation. Two SDK-disabled focused CTests passed.
+Thermal limits, independent fan, stock auto policy, Frontier inference and
+offline isolation held. Idle VRAM returned to 8,355,840 bytes. Historical
+mainnet fixture gate remains OPEN. No hardware tuning, live mining, main
+merge, NVIDIA or infrastructure changes.
 
-See docs/AMD-MEMORY-EFFICIENCY.md and benchmarks/phase3d2-opencl-memory-efficiency.json.
-Commit, push and stop; no further optimization or benchmarking is authorized.
+See benchmarks/phase3d3-opencl-trimming-efficiency.json. Commit, push and stop.
+Further optimization or benchmarking requires a new assignment.
