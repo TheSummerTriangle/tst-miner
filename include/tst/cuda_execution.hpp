@@ -17,6 +17,12 @@ struct SolverOptions {
     std::uint32_t chunk_edges = 1u << 20; // bounded launch/stop-check interval
     std::uint64_t reserve_bytes = 512ULL * 1024 * 1024;
     bool v2 = false; // checked bucket-resident endpoint pipeline; V1 remains default
+    // Deferred CPU cycle search: solve() returns after the GPU stages and the
+    // survivor transfer into solver-owned host buffers; the search runs on a
+    // bounded depth-1 worker while the next graph's GPU work proceeds. Exactly
+    // one tail is parked per completed solve; harvest it with
+    // CudaSolver::take_pending_tail() before two tails accumulate.
+    bool pipelined_tail = false;
 };
 struct MemoryPlan {
     bool v2 = false;

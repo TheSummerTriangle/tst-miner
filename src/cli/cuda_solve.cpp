@@ -9,6 +9,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -58,10 +59,14 @@ std::uint64_t number(std::string_view text) {
 void help() {
     std::cout << "Usage: tst-cuda-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
-                 "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--v2] [--gen2d] [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
+                 "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size] [--v2] [--gen2d]\n"
+                 "  [--graphs N] [--stop-after-proof] [--bucketed] [--endpoint-locality] [--fused-rebucket]\n"
+                 "  [--pipelined-tail]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
+                 "--pipelined-tail defers the CPU cycle search: each solve() returns after its\n"
+                 "  GPU stages and prints when its tail completes (one graph later, or at the\n"
+                 "  final drain); exactly one tail is parked per completed solve.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network or CPU fallback.\n"
                  "--plan queries no driver. Execution accepts bits 6..14, or 29 with\n"
                  "--allow-full-size and explicit sufficient budgets. Maximum batch timeout 600000 ms; work/memory limits are per graph.\n"
@@ -73,13 +78,14 @@ int main(int argc, char** argv) {
     using namespace tst;
     try {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
-        bool v2 = false, gen2d = false;
+        bool v2 = false, gen2d = false, pipelined_tail = false;
         bool run = false, plan_only = false, full = false, stop_after_proof = false, bucketed = false, endpoint_locality = false, fused_rebucket = false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
             if (name == "--v2") { if(v2) throw std::invalid_argument("duplicate flag"); v2=true; continue; }
             if (name == "--gen2d") { if(gen2d) throw std::invalid_argument("duplicate flag"); gen2d=true; continue; }
+            if (name == "--pipelined-tail") { if(pipelined_tail) throw std::invalid_argument("duplicate flag"); pipelined_tail=true; continue; }
             if (name == "--run" || name == "--plan" || name == "--allow-full-size" || name == "--stop-after-proof" || name == "--bucketed" || name == "--endpoint-locality" || name == "--fused-rebucket") {
                 bool& flag = name == "--run" ? run : name == "--plan" ? plan_only : name == "--allow-full-size" ? full : name == "--bucketed" ? bucketed : name == "--endpoint-locality" ? endpoint_locality : name == "--fused-rebucket" ? fused_rebucket : stop_after_proof;
                 if (flag) throw std::invalid_argument("duplicate flag"); flag = true; continue;
@@ -108,7 +114,7 @@ int main(int argc, char** argv) {
         if (!graphs || std::uint64_t{nonce}+graphs-1>0xffffffffULL)
             throw std::invalid_argument("invalid graph count or nonce range");
         if (gen2d && !v2) throw std::invalid_argument("--gen2d requires --v2");
-        cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket;
+        cuda::SolverOptions options; options.v2=v2; options.bucketed_trimming=bucketed; options.endpoint_locality=endpoint_locality; options.fused_rebucket=fused_rebucket; options.pipelined_tail=pipelined_tail;
         if (bucketed && (endpoint_locality || fused_rebucket)) throw std::invalid_argument("select one experimental bucket layout");
         options.ordinal = static_cast<int>(small("--device", 0, 0x7fffffff));
         options.trim_rounds = small("--trim-rounds", 64, 256);
@@ -146,39 +152,36 @@ int main(int argc, char** argv) {
         unsigned completed=0,processed=0,candidates=0,steady_completed=0;
         double cold=0,steady=0,steady_trim=0;
         int exit_code=0;
-        for (unsigned index=0;index<graphs;++index) {
-            auto job=solver::synthetic_job(get("--seed",0),nonce+index,{bits});
-            job.identity.generation=index;
-            auto result=gpu.solve(job,limits,stop.get_token());
-            // gen2d validation runs inside on_solve_complete() (called by solver within
-            // with_context), so the CUDA context is current and resources are alive.
-            // Retrieve the stored result here; no CUDA calls needed after solve() returns.
-            cuda::Gen2dResult gen2d_result{};
-            if(gen2d && gen2d_capture && index==0)
-                gen2d_result=gen2d_capture->gen2d_result();
-            if (graphs==1 && !gen2d) {
-                const auto cleanup=gpu.release_resources();
-                result.statistics.teardown_seconds+=cleanup; result.statistics.elapsed_seconds+=cleanup;
-            }
-            ++processed;
-            completed+=static_cast<unsigned>(result.statistics.graphs_completed);
-            candidates+=static_cast<unsigned>(result.candidates.size());
-            if (!index) cold=result.statistics.elapsed_seconds-result.statistics.teardown_seconds;
-            else if (result.status==solver::Status::complete) {
-                steady+=result.statistics.elapsed_seconds; steady_trim+=result.statistics.trimming_seconds;
+        // One line per graph. tail==nullptr: synchronous result, final at
+        // solve() return. tail!=nullptr: pipelined harvest; the deferred cycle
+        // search fields merge into the same line so both arms stay comparable.
+        auto emit=[&](unsigned index, const solver::Job& job, const solver::Result& result, const cuda::TailOutcome* tail) {
+            const auto status = tail ? tail->status : result.status;
+            const auto& found = tail ? tail->candidates : result.candidates;
+            const auto work = result.statistics.work_steps + (tail ? tail->work_steps : 0);
+            const auto cpu = tail ? tail->cpu_recovery_seconds : result.statistics.cpu_recovery_seconds;
+            auto graphs_completed = result.statistics.graphs_completed;
+            if (tail && status==solver::Status::cancelled) graphs_completed = 0;
+            const auto& s = result.statistics;
+            completed+=static_cast<unsigned>(graphs_completed);
+            candidates+=static_cast<unsigned>(found.size());
+            if (!index) cold=s.elapsed_seconds-s.teardown_seconds;
+            else if (status==solver::Status::complete) {
+                steady+=s.elapsed_seconds; steady_trim+=s.trimming_seconds;
                 ++steady_completed;
             }
-            const auto& s = result.statistics;
             std::cout << std::setprecision(12) << "{\"backend\":\"" << gpu.name()
                       << "\",\"synthetic\":true,\"mainnet_validation\":false,\"hardware_verified\":false,\"edge_bits\":" << bits
                       << ",\"bucketed\":" << (bucketed || endpoint_locality || fused_rebucket ? "true" : "false")
                       << ",\"v2\":" << (v2 ? "true" : "false")
                       << ",\"fused_rebucket\":" << (fused_rebucket ? "true" : "false")
                       << ",\"endpoint_locality\":" << (endpoint_locality || fused_rebucket ? "true" : "false")
+                      << ",\"pipelined_tail\":" << (pipelined_tail ? "true" : "false")
                       << ",\"graph_index\":" << index << ",\"seed\":" << get("--seed",0) << ",\"nonce\":" << job.nonce
-                      << ",\"pre_pow\":\"" << c29s::hex(job.pre_pow) << "\",\"status\":\"" << solver::describe(result.status) << "\",\"graphs_started\":" << s.graphs_started
-                      << ",\"graphs_completed\":" << s.graphs_completed << ",\"edges_generated\":" << s.edges_generated
-                      << ",\"work_steps\":" << s.work_steps << ",\"elapsed_seconds\":" << s.elapsed_seconds
+                      << ",\"pre_pow\":\"" << c29s::hex(job.pre_pow) << "\",\"status\":\"" << solver::describe(status) << "\",\"graphs_started\":" << s.graphs_started
+                      << ",\"graphs_completed\":" << graphs_completed << ",\"edges_generated\":" << s.edges_generated
+                      << ",\"work_steps\":" << work
+                      << ",\"elapsed_seconds\":" << s.elapsed_seconds
                       << ",\"resources_reused\":" << (s.resources_reused ? "true" : "false")
                       << ",\"context_seconds\":" << s.context_seconds << ",\"allocation_seconds\":" << s.allocation_seconds
                       << ",\"initialization_seconds\":" << s.initialization_seconds << ",\"teardown_seconds\":" << s.teardown_seconds
@@ -187,14 +190,14 @@ int main(int argc, char** argv) {
                       << ",\"generation_seconds\":" << s.generation_seconds << ",\"trimming_seconds\":" << s.trimming_seconds
                       << ",\"recovery_seconds\":" << s.recovery_seconds
                       << ",\"compaction_seconds\":" << s.compaction_seconds
-                      << ",\"cpu_recovery_seconds\":" << s.cpu_recovery_seconds << ",\"graphs_per_second\":"
-                      << (s.elapsed_seconds > 0 ? static_cast<double>(s.graphs_completed)/s.elapsed_seconds : 0)
+                      << ",\"cpu_recovery_seconds\":" << cpu << ",\"graphs_per_second\":"
+                      << (s.elapsed_seconds > 0 ? static_cast<double>(graphs_completed)/s.elapsed_seconds : 0)
                       << ",\"device_payload_bytes\":" << s.device_payload_bytes << ",\"host_payload_bytes\":" << s.host_payload_bytes
                       << ",\"workspace_peak_bytes\":" << s.workspace_peak_bytes << ",\"survivors\":" << s.survivors
                       << ",\"trim_passes\":" << s.trim_passes << ",\"candidates\":[";
-            for (std::size_t i = 0; i < result.candidates.size(); ++i) {
+            for (std::size_t i = 0; i < found.size(); ++i) {
                 if (i) std::cout << ',';
-                const auto& candidate = result.candidates[i];
+                const auto& candidate = found[i];
                 std::cout << "{\"job_id\":" << candidate.identity.job_id << ",\"generation\":" << candidate.identity.generation
                           << ",\"nonce\":" << candidate.nonce << ",\"edges\":[";
                 for (unsigned j = 0; j < 32; ++j) { if (j) std::cout << ','; std::cout << candidate.edges[j]; }
@@ -202,8 +205,21 @@ int main(int argc, char** argv) {
             }
             std::cout << "]}\n";
             std::cout.flush();
+        };
+        auto tail_error=[](const cuda::TailOutcome& tail) {
+            std::cerr << cuda::describe(cuda::ErrorCode::driver) << ": " << tail.message << " native=" << tail.native_code << '\n';
+        };
+        struct Pending { unsigned index; solver::Job job; solver::Result result; };
+        std::optional<Pending> pending;
+        for (unsigned index=0;index<graphs;++index) {
+            auto job=solver::synthetic_job(get("--seed",0),nonce+index,{bits});
+            job.identity.generation=index;
+            auto result=gpu.solve(job,limits,stop.get_token());
+            // gen2d validation runs inside on_solve_complete() (called by solver within
+            // with_context), so the CUDA context is current and resources are alive.
+            // Retrieve the stored result here; no CUDA calls needed after solve() returns.
             if(gen2d && gen2d_capture && index==0) {
-                const auto& gr=gen2d_result;
+                const auto& gr=gen2d_capture->gen2d_result();
                 std::cout << std::setprecision(12)
                     << "{\"gen2d_validate\":true,\"synthetic\":true,\"hardware_verified\":false"
                     << ",\"edge_bits\":" << bits
@@ -225,8 +241,53 @@ int main(int argc, char** argv) {
                     << "}\n";
                 std::cout.flush();
             }
-            if (result.status!=solver::Status::complete) { exit_code=3; break; }
-            if (stop_after_proof && !result.candidates.empty()) break;
+            if (graphs==1 && !gen2d) {
+                // The pipelined tail is host-only; GPU resources may drain first.
+                const auto cleanup=gpu.release_resources();
+                result.statistics.teardown_seconds+=cleanup; result.statistics.elapsed_seconds+=cleanup;
+            }
+            ++processed;
+            if (!pipelined_tail) {
+                emit(index,job,result,nullptr);
+                if (result.status!=solver::Status::complete) { exit_code=3; break; }
+                if (stop_after_proof && !result.candidates.empty()) break;
+                continue;
+            }
+            if (pending) { // the previous graph's tail completed during this solve
+                auto tail=gpu.take_pending_tail();
+                if (tail.driver_error) { tail_error(tail); exit_code=1; pending.reset(); break; }
+                emit(pending->index,pending->job,pending->result,&tail);
+                if (tail.status!=solver::Status::complete) {
+                    // Batch-level stop: also account the current graph's own tail.
+                    auto current=gpu.take_pending_tail();
+                    if (current.driver_error) { tail_error(current); exit_code=1; }
+                    else {
+                        emit(index,job,result,current.valid ? &current : nullptr);
+                        if (!current.valid || current.status!=solver::Status::complete) exit_code=3;
+                    }
+                    pending.reset(); break;
+                }
+                if (stop_after_proof && !tail.candidates.empty()) {
+                    auto discarded=gpu.take_pending_tail(); // drain the current tail; no line for it
+                    pending.reset(); break;
+                }
+            }
+            if (result.status!=solver::Status::complete) {
+                // GPU-stage failure/cancellation; this solve parked no tail.
+                auto tail=gpu.take_pending_tail();
+                if (tail.driver_error) { tail_error(tail); exit_code=1; break; }
+                emit(index,job,result,tail.valid ? &tail : nullptr);
+                exit_code=3; break;
+            }
+            pending=Pending{index,std::move(job),std::move(result)};
+        }
+        if (pending) { // final drain: blocks until the last tail completes
+            auto tail=gpu.take_pending_tail();
+            if (tail.driver_error) { tail_error(tail); exit_code=1; }
+            else {
+                emit(pending->index,pending->job,pending->result,&tail);
+                if (tail.status!=solver::Status::complete) exit_code=3;
+            }
         }
         const auto final_cleanup=gpu.release_resources();
         deadline.request_stop();

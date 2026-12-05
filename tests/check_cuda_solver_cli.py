@@ -23,6 +23,12 @@ checks += 2
 v2 = json.loads(run(['--plan', '--v2', '--edge-bits', '29'], 0).stdout)
 assert v2['total_payload_bound_bytes'] < 8*1024**3
 checks += 1
+# The pipelined tail adds host-side storage only: the device plan is unchanged.
+base = json.loads(run(['--plan', '--edge-bits', '29', '--v2'], 0).stdout)
+pipe = json.loads(run(['--plan', '--edge-bits', '29', '--v2', '--pipelined-tail'], 0).stdout)
+assert base == pipe and pipe['device_payload_bytes'] == 8060141576
+checks += 2
+run(['--plan', '--pipelined-tail', '--pipelined-tail'], 2)
 for flag in ['--bucketed', '--endpoint-locality', '--fused-rebucket', '--v2']:
     run(['--plan', '--v2', flag], 2)
 assert 'not-built:'  in run(['--run'], 1).stderr

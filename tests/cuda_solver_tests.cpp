@@ -250,6 +250,146 @@ void cancellation_and_faults() {
         check(h.solver().solve(job).status == solver::Status::complete, "fresh session did not recover after failure"); h.clean();
     }
 }
+// Pipelined tail: one park per completed solve, bounded depth, host-buffer
+// handoff, harvest contract, cancellation, fault reporting and drain behavior.
+void pipelined_tail() {
+    // Equality with the CPU reference and the synchronous path, positive and
+    // solution-free graphs, work accounting merged across the tail.
+    for (auto bits : {10u, 12u}) {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        for (auto nonce : {0u, 1u, bits==10 ? 18u : 0u}) {
+            auto job=solver::synthetic_job(0,nonce,{bits}); job.identity.generation=nonce;
+            solver::Limits limits; limits.work_steps=8'000'000;
+            const auto control=solver::CpuReferenceSolver{}.solve(job,limits);
+            const auto result=gpu.solve(job,limits);
+            check(result.status==solver::Status::complete && result.candidates.empty() &&
+                  result.statistics.graphs_completed==1,
+                  "pipelined solve returned synchronous candidates or missed completion");
+            auto outcome=gpu.take_pending_tail();
+            check(outcome.valid && outcome.identity==job.identity && outcome.nonce==job.nonce,
+                  "pipelined tail lost job identity/nonce");
+            check(outcome.status==solver::Status::complete && outcome.candidates==control.candidates,
+                  "pipelined tail candidates differ from CPU reference");
+            check(result.statistics.work_steps+outcome.work_steps>=result.statistics.survivors,
+                  "pipelined work accounting lost the search steps");
+            check(outcome.cpu_recovery_seconds>0 || !outcome.candidates.empty() || result.statistics.survivors==0,
+                  "pipelined tail clock missing");
+        }
+        gpu.release_resources(); h.clean();
+    }
+    // Zero-survivor graphs park a trivial completed tail: uniform harvest.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        bool zero_seen=false;
+        for (auto nonce : {0u,1u,2u,3u}) {
+            auto job=solver::synthetic_job(0,nonce,{6});
+            const auto result=gpu.solve(job);
+            check(result.status==solver::Status::complete,"zero-survivor probe graph failed");
+            auto outcome=gpu.take_pending_tail();
+            check(outcome.valid && outcome.status==solver::Status::complete && outcome.candidates.empty(),
+                  "trivial zero-survivor tail not harvestable");
+            if (!result.statistics.survivors) {
+                zero_seen=true;
+                const auto reference=solver::CpuReferenceSolver{}.solve(job);
+                check(reference.candidates.empty(),"CPU reference disagreed about a survivor-free graph");
+            }
+        }
+        check(zero_seen,"no survivor-free graph found for the trivial-tail path");
+        gpu.release_resources(); h.clean();
+    }
+    // Harvest contract: pipeline rejections are fail-closed, FIFO invariants hold.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        check(!gpu.take_pending_tail().valid,"take without a parked tail returned an outcome");
+        const auto job=solver::synthetic_job(0,18);
+        gpu.solve(job); gpu.solve(job);
+        rejects(ErrorCode::invalid_request,[&] { gpu.solve(job); }); // two outcomes unharvested
+        auto first=gpu.take_pending_tail();
+        auto second=gpu.take_pending_tail();
+        check(first.valid && second.valid && first.nonce==job.nonce && second.nonce==job.nonce &&
+              first.candidates==second.candidates,"FIFO harvest order or content broke");
+        check(!gpu.take_pending_tail().valid,"harvested tails were not removed from the slot");
+        gpu.release_resources(); h.clean();
+    }
+    // Solution limit keeps the found proof and reports the halt status.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        solver::Limits limits; limits.max_solutions=1;
+        const auto job=solver::synthetic_job(0,18);
+        check(gpu.solve(job,limits).status==solver::Status::complete,"solution-cap pipelined solve incomplete");
+        auto outcome=gpu.take_pending_tail();
+        check(outcome.valid && outcome.status==solver::Status::solution_limit && outcome.candidates.size()==1,
+              "pipelined solution cap did not retain the proof");
+        check(solver::validate_candidate(job,outcome.candidates.front())==c29s::Error::ok,
+              "solution-capped pipelined proof failed validation");
+        gpu.release_resources(); h.clean();
+    }
+    // Cancellation: pre-fired tokens never park; stops after the park
+    // invalidate the search at the worker or at harvest, deterministically.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        const auto job=solver::synthetic_job(0,18);
+        std::stop_source stale; stale.request_stop();
+        const auto cancelled=gpu.solve(job,{},stale.get_token());
+        check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
+              !gpu.take_pending_tail().valid,"pre-cancelled pipelined graph parked a tail");
+        std::stop_source running;
+        check(gpu.solve(job,{},running.get_token()).status==solver::Status::complete,
+              "pipelined graph for late cancellation failed");
+        running.request_stop();
+        auto outcome=gpu.take_pending_tail();
+        check(outcome.valid && outcome.status==solver::Status::cancelled && outcome.candidates.empty(),
+              "late cancellation did not invalidate the parked tail");
+        gpu.release_resources(); h.clean();
+    }
+    // Deferred driver faults: reported at harvest, no proof published, and the
+    // poisoned cache is never reused by a later graph.
+    for (unsigned mode=0;mode<3;++mode) {
+        Harness h; h.options.pipelined_tail=true; h.options.reuse_resources=true;
+        h.trace->duplicate = mode==0; h.trace->bad_endpoint = mode==1; h.trace->bad_proof = mode==2;
+        auto gpu=h.solver();
+        const auto job=solver::synthetic_job(0,18);
+        check(gpu.solve(job).status==solver::Status::complete,"faulted pipelined graph failed its GPU stages");
+        auto outcome=gpu.take_pending_tail();
+        check(outcome.valid && outcome.driver_error && outcome.candidates.empty() && !outcome.message.empty(),
+              "deferred survivor corruption was not reported fail-closed");
+        h.trace->duplicate=h.trace->bad_endpoint=h.trace->bad_proof=false;
+        const auto fresh=gpu.solve(job);
+        check(fresh.status==solver::Status::complete && !fresh.statistics.resources_reused,
+              "poisoned resources were reused after a corrupt tail");
+        auto clean_outcome=gpu.take_pending_tail();
+        check(clean_outcome.valid && !clean_outcome.driver_error &&
+              clean_outcome.candidates==solver::CpuReferenceSolver{}.solve(job).candidates,
+              "fresh pipelined graph after corruption produced a wrong tail");
+        gpu.release_resources(); h.clean();
+    }
+    // A solve in flight serializes tail harvests exactly like other calls.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        auto gpu=h.solver();
+        h.trace->hook=[&](auto stage) {
+            if (stage=="filter") rejects(ErrorCode::invalid_request,[&] { gpu.take_pending_tail(); });
+        };
+        check(gpu.solve(solver::synthetic_job(0,18)).status==solver::Status::complete,
+              "concurrent-take guard broke the guarded solve");
+        h.trace->hook={}; gpu.release_resources(); h.clean();
+    }
+    // Destruction with an unharvested tail joins the worker and stays balanced.
+    {
+        Harness h; h.options.pipelined_tail=true;
+        {
+            auto gpu=h.solver();
+            check(gpu.solve(solver::synthetic_job(0,18)).status==solver::Status::complete,
+                  "tail-drain destruction setup failed");
+        }
+        h.clean();
+    }
+}
 void persistent_resources() {
     Harness h; h.options.reuse_resources=true;
     auto gpu=h.solver();
@@ -536,6 +676,71 @@ void native_reduced(int ordinal) {
               fresh.candidates.front().identity==job.identity,"fresh native graph failed after reused cancellation");
         cached.release_resources();
     }
+    if (std::getenv("TST_CUDA_TEST_PIPELINED")) {
+        // Pipelined native reduced suite: same graphs as the control loop, the
+        // tail harvested after each solve, candidates and work accounting
+        // equal to the synchronous native path and the CPU reference.
+        auto poptions=options; poptions.pipelined_tail=true;
+        auto coptions=options;
+        CudaSolver control(coptions,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
+        });
+        CudaSolver pipelined(poptions,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
+        });
+        for (auto bits : {10u,12u,14u}) for (unsigned seed : {0u,1u}) {
+            auto job=solver::synthetic_job(seed, bits==10 ? 18 : 0, {bits}); job.identity.generation=7;
+            solver::Limits limits; limits.work_steps=8'000'000;
+            const auto reference=solver::CpuReferenceSolver{}.solve(job,limits);
+            const auto direct=control.solve(job,limits,stop.get_token());
+            check(direct.status==solver::Status::complete && direct.candidates==reference.candidates,
+                  "synchronous native control diverged from CPU reference");
+            const auto result=pipelined.solve(job,limits,stop.get_token());
+            check(result.status==solver::Status::complete && result.candidates.empty() &&
+                  result.statistics.resources_reused==(seed==1 && !std::getenv("TST_CUDA_NO_PERSISTENCE")),
+                  "pipelined native solve returned synchronous candidates or wrong reuse state");
+            auto outcome=pipelined.take_pending_tail();
+            check(outcome.valid && outcome.identity==job.identity && outcome.nonce==job.nonce,
+                  "pipelined native tail lost job identity/nonce");
+            check(outcome.status==solver::Status::complete && outcome.candidates==reference.candidates,
+                  "pipelined native tail differs from CPU reference");
+            check(result.statistics.work_steps+outcome.work_steps==direct.statistics.work_steps,
+                  "pipelined native accounting lost or added search steps");
+            if (bits==10 && seed==0) {
+                check(!outcome.candidates.empty(),"native pipelined known positive missed");
+                for (const auto& c : outcome.candidates)
+                    check(solver::validate_candidate(job,c)==c29s::Error::ok,"pipelined native proof failed validation");
+            }
+        }
+        // Solution cap: the tail keeps the found proof and halts with the status.
+        {
+            solver::Limits limits; limits.work_steps=8'000'000; limits.max_solutions=1;
+            auto job=solver::synthetic_job(0,18);
+            check(pipelined.solve(job,limits,stop.get_token()).status==solver::Status::complete,
+                  "solution-capped pipelined native solve failed");
+            auto outcome=pipelined.take_pending_tail();
+            check(outcome.valid && outcome.status==solver::Status::solution_limit && outcome.candidates.size()==1 &&
+                  solver::validate_candidate(job,outcome.candidates.front())==c29s::Error::ok,
+                  "pipelined native solution cap did not retain the proof");
+        }
+        // Pre-cancelled tokens never park; a stop after the park invalidates
+        // the tail at the worker or at harvest.
+        {
+            std::stop_source stale; stale.request_stop();
+            const auto cancelled=pipelined.solve(solver::synthetic_job(0,18),{},stale.get_token());
+            check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty() &&
+                  !pipelined.take_pending_tail().valid,"pre-cancelled native pipelined graph parked a tail");
+            std::stop_source running;
+            check(pipelined.solve(solver::synthetic_job(0,18),{},running.get_token()).status==solver::Status::complete,
+                  "native pipelined graph for late cancellation failed");
+            running.request_stop();
+            auto outcome=pipelined.take_pending_tail();
+            check(outcome.valid && outcome.status==solver::Status::cancelled && outcome.candidates.empty(),
+                  "late native cancellation did not invalidate the parked tail");
+        }
+        control.release_resources();
+        pipelined.release_resources();
+    }
     deadline.request_stop();
     std::cout << checks << " native REDUCED assertions passed; no mainnet consensus qualification\n";
 }
@@ -556,24 +761,73 @@ void native_full(int ordinal) {
     solver::Limits limits{8589934592ULL,300000000000ULL,16};
     for (bool enabled : {false,true}) {
         auto& capture=enabled ? bucket : control;
-        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.v2=enabled && std::getenv("TST_CUDA_TEST_V2"); options.bucketed_trimming=enabled && !options.v2 && !options.endpoint_locality && !options.fused_rebucket;
+        const bool pipelined = enabled && std::getenv("TST_CUDA_TEST_PIPELINED")!=nullptr;
+        SolverOptions options; options.ordinal=ordinal; options.fused_rebucket=enabled && std::getenv("TST_CUDA_TEST_FUSED"); options.endpoint_locality=enabled && std::getenv("TST_CUDA_TEST_ENDPOINT"); options.v2=enabled && std::getenv("TST_CUDA_TEST_V2"); options.bucketed_trimming=enabled && !options.v2 && !options.endpoint_locality && !options.fused_rebucket; options.pipelined_tail=pipelined;
         CudaSolver gpu(options,native_driver(),[&](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<CancelNativeWork>(native_executor(w,p,cleanup),stop,1,packed,&armed,&capture);
         });
         const auto r=gpu.solve(job,limits);
-        check(r.status==solver::Status::complete && r.statistics.graphs_completed==1,"full-size differential incomplete");
-        check(r.candidates.size()==1 && std::equal(expected.begin(),expected.end(),r.candidates[0].edges.begin(),r.candidates[0].edges.end()),
+        solver::Status status=r.status;
+        std::vector<solver::Candidate> found=r.candidates;
+        if (pipelined) {
+            check(status==solver::Status::complete && found.empty(),"full-size pipelined solve returned synchronous candidates");
+            auto outcome=gpu.take_pending_tail();
+            check(outcome.valid && outcome.identity==job.identity && outcome.nonce==job.nonce,
+                  "full-size pipelined tail lost identity");
+            status=outcome.status; found=outcome.candidates;
+        }
+        check(status==solver::Status::complete && r.statistics.graphs_completed==1,"full-size differential incomplete");
+        check(found.size()==1 && std::equal(expected.begin(),expected.end(),found[0].edges.begin(),found[0].edges.end()),
               "retained full-size positive proof changed/missing");
         c29s::Hash hash{};
-        check(oracle::verify(job.pre_pow,job.nonce,r.candidates[0].edges,hash)==0,"official Swap rejected recovered proof");
-        if (!enabled) candidates=r.candidates;
-        else check(candidates==r.candidates,"full-size proof sets differ");
+        check(oracle::verify(job.pre_pow,job.nonce,found[0].edges,hash)==0,"official Swap rejected recovered proof");
+        if (!enabled) candidates=found;
+        else check(candidates==found,"full-size proof sets differ");
         gpu.release_resources();
         std::sort(capture.begin(),capture.end(),[](auto a,auto b) { return a.id<b.id; });
     }
     check(control.size()==bucket.size() && std::equal(control.begin(),control.end(),bucket.begin(),[](auto a,auto b) {
         return a.id==b.id && a.u==b.u && a.v==b.v;
     }),"full-size exact survivor differential failed");
+    if (std::getenv("TST_CUDA_TEST_PIPELINED")) {
+        // Full-size pipelined-specific coverage: overlap batch FIFO identity,
+        // deterministic mid-tail cancellation on a long search, and reuse of
+        // kept resources after a cancelled tail.
+        SolverOptions options; options.ordinal=ordinal;
+        options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.pipelined_tail=true;
+        CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
+            return native_executor(w,p,cleanup);
+        });
+        auto first=solver::synthetic_job(0,41,{29}); first.identity.generation=1;
+        auto second=solver::synthetic_job(0,42,{29}); second.identity.generation=2;
+        const auto r1=gpu.solve(first,limits);
+        const auto r2=gpu.solve(second,limits);
+        check(r1.status==solver::Status::complete && r2.status==solver::Status::complete &&
+              r1.candidates.empty() && r2.candidates.empty(),"full-size overlap batch incomplete");
+        auto tail1=gpu.take_pending_tail();
+        auto tail2=gpu.take_pending_tail();
+        check(tail1.valid && tail2.valid && tail1.nonce==first.nonce && tail2.nonce==second.nonce &&
+              tail1.status==solver::Status::complete && tail2.status==solver::Status::complete,
+              "full-size overlap harvest broke FIFO identity");
+        check(tail1.candidates.size()==1 && std::equal(expected.begin(),expected.end(),tail1.candidates[0].edges.begin(),tail1.candidates[0].edges.end()) &&
+              tail2.candidates.empty(),"full-size overlap batch lost the retained proof or invented one");
+        check(r2.statistics.resources_reused,"full-size overlap batch did not reuse the GPU workspace");
+        gpu.release_resources();
+        std::stop_source running;
+        const auto rc=gpu.solve(first,limits,running.get_token());
+        check(rc.status==solver::Status::complete && rc.candidates.empty(),"full-size cancellation setup failed");
+        running.request_stop(); // lands while the ~60 ms cycle search is running
+        auto cancelled=gpu.take_pending_tail();
+        check(cancelled.valid && cancelled.status==solver::Status::cancelled && cancelled.candidates.empty(),
+              "full-size mid-tail cancellation did not invalidate the search");
+        const auto fresh=gpu.solve(second,limits);
+        check(fresh.status==solver::Status::complete,"fresh full-size graph after a cancelled tail failed");
+        auto fresh_outcome=gpu.take_pending_tail();
+        check(fresh_outcome.valid && fresh_outcome.status==solver::Status::complete && fresh_outcome.candidates.empty(),
+              "fresh full-size tail after cancellation was wrong");
+        gpu.release_resources();
+        std::cout << checks << " full-size pipelined assertions appended\n";
+    }
     std::cout << checks << " full-size assertions passed; " << control.size()
               << " exact survivors agree; seed 0 nonce 41 proof recovered on both paths; historical gate OPEN\n";
 }
@@ -591,7 +845,7 @@ int main(int argc, char** argv) {
             else native_reduced(static_cast<int>(ordinal));
             return 0;
         }
-        generation(); solutions(); bounds(); cancellation_and_faults(); persistent_resources();
+        generation(); solutions(); bounds(); cancellation_and_faults(); pipelined_tail(); persistent_resources();
         std::cout << checks << " CUDA solver CPU/emulation assertions passed; no native CUDA/mainnet validation\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

@@ -102,6 +102,21 @@ struct SolverOptions;
 class Executor;
 struct Workspace;
 struct MemoryPlan;
+// Completion record of one parked pipelined tail: the deferred cycle search for
+// exactly one completed graph. Candidate ownership, identity and nonce stay
+// bound to the parked job; no tail data is shared between graphs.
+struct TailOutcome {
+    bool valid = false; // false: no unharvested tail was parked
+    solver::Identity identity{};
+    std::uint32_t nonce = 0;
+    solver::Status status = solver::Status::complete;
+    std::vector<solver::Candidate> candidates;
+    double cpu_recovery_seconds = 0; // deferred search wall time for its graph
+    std::uint64_t work_steps = 0; // tail-only steps; add to the solve() result
+    bool driver_error = false; // invalid survivors/failed verification; resources are poisoned
+    int native_code = 0;
+    std::string message;
+};
 class CudaSolver final : public solver::Solver {
 public:
     CudaSolver();
@@ -111,6 +126,11 @@ public:
     ~CudaSolver();
     // Drain/free cached resources and report cleanup errors; returns wall seconds.
     double release_resources() const;
+    // Blocks until the outstanding pipelined tail completes, then moves its
+    // outcome out (FIFO). Returns valid=false when nothing is outstanding.
+    // Throws invalid_request when a solve() is executing or when two unharvested
+    // outcomes already block the next park.
+    TailOutcome take_pending_tail() const;
     std::string_view name() const noexcept override { return "cuda-dense-cuckaroo29s"; }
     std::uint64_t memory_required(solver::Graph, const solver::Limits&) const override;
     solver::Result solve(const solver::Job&, const solver::Limits& = {}, std::stop_token = {}) const override;

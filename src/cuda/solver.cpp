@@ -6,10 +6,13 @@
 #include "tst/cuda_execution.hpp"
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace tst::cuda {
@@ -51,37 +54,63 @@ void validate(solver::Graph graph, const solver::Limits& limits, const SolverOpt
 }
 constexpr auto nil = std::numeric_limits<std::uint32_t>::max();
 struct Link { std::uint32_t next, to; };
+// One search core, two monitors. The synchronous monitor reproduces the exact
+// inline semantics (Control accounting, direct result emission, solution cap);
+// the tail monitor runs the identical search on a worker thread against a
+// private budget, stop token and outcome accumulator. Candidate discovery,
+// validation and emission ordering are shared, not duplicated.
+struct SearchSink {
+    virtual ~SearchSink() = default;
+    virtual void check() const = 0;
+    virtual void step() = 0;
+    virtual void emit(const solver::Candidate&) = 0;
+};
+class DirectSink final : public SearchSink {
+public:
+    DirectSink(const solver::Limits& limits, solver::Result& result, Control& control)
+        : limits_(limits), result_(result), control_(control) {}
+    void check() const override { control_.check(); }
+    void step() override { control_.step(); }
+    void emit(const solver::Candidate& candidate) override {
+        result_.candidates.push_back(candidate);
+        if (result_.candidates.size() == limits_.max_solutions) throw Halt{solver::Status::solution_limit};
+    }
+private:
+    const solver::Limits& limits_;
+    solver::Result& result_;
+    Control& control_;
+};
 // Sorted original IDs make discovery independent of GPU compaction scheduling.
 // Exact endpoint compression (no hashing collisions) bounds host storage by survivors.
 class Recovery {
 public:
     Recovery(algorithm::Survivor* records, std::uint32_t count, const solver::Job& job,
-             const solver::Limits& limits, solver::Result& result, Control& control)
-        : records_(records), count_(count), job_(job), limits_(limits), result_(result), control_(control),
-          labels_(std::make_unique<std::uint32_t[]>(2ULL*count)),
-          heads_(std::make_unique<std::uint32_t[]>(2ULL*count)),
-          links_(std::make_unique<Link[]>(2ULL*count)),
-          visited_(std::make_unique<std::uint8_t[]>(2ULL*count)) {}
+             SearchSink& sink, std::uint32_t* labels, std::uint32_t* heads, Link* links, std::uint8_t* visited)
+        : records_(records), count_(count), job_(job), sink_(sink),
+          labels_(labels), heads_(heads), links_(links), visited_(visited) {}
     void run() {
-        control_.check();
+        sink_.check();
         std::sort(records_, records_ + count_, [](auto a, auto b) { return a.id < b.id; });
         const auto n = std::uint32_t{1} << job_.graph.edge_bits;
         for (std::uint32_t i = 0; i < count_; ++i) {
-            control_.step();
+            sink_.step();
             const auto& edge = records_[i];
             if (edge.id >= n || edge.u >= n || edge.v >= n || (i && edge.id == records_[i-1].id))
                 throw Error(ErrorCode::driver, "GPU returned invalid/duplicate survivor IDs or endpoints");
             labels_[2ULL*i] = edge.u; labels_[2ULL*i+1] = edge.v + n;
         }
-        std::sort(labels_.get(), labels_.get() + 2ULL*count_);
-        const auto end = std::unique(labels_.get(), labels_.get() + 2ULL*count_);
-        const auto nodes = static_cast<std::uint32_t>(end - labels_.get());
-        std::fill_n(heads_.get(), 2ULL*count_, nil);
+        std::sort(labels_, labels_ + 2ULL*count_);
+        const auto end = std::unique(labels_, labels_ + 2ULL*count_);
+        const auto nodes = static_cast<std::uint32_t>(end - labels_);
+        // The search must be self-contained over reused working arrays: an
+        // aborted DFS (fault, halt) can leave stale visited marks behind.
+        std::fill_n(visited_, 2ULL*count_, 0);
+        std::fill_n(heads_, 2ULL*count_, nil);
         for (std::uint32_t i = 0; i < count_; ++i) {
-            control_.step();
+            sink_.step();
             const auto& edge = records_[i];
-            const auto u = static_cast<std::uint32_t>(std::lower_bound(labels_.get(), end, edge.u) - labels_.get());
-            const auto v = static_cast<std::uint32_t>(std::lower_bound(labels_.get(), end, edge.v+n) - labels_.get());
+            const auto u = static_cast<std::uint32_t>(std::lower_bound(labels_, end, edge.u) - labels_);
+            const auto v = static_cast<std::uint32_t>(std::lower_bound(labels_, end, edge.v+n) - labels_);
             if (u >= nodes || v >= nodes) throw Error(ErrorCode::driver, "Endpoint compression failed");
             if (heads_[u] != nil && heads_[v] != nil) {
                 path_[0] = edge.id;
@@ -93,7 +122,7 @@ public:
     }
 private:
     void search(unsigned length, std::uint32_t u, std::uint32_t destination) {
-        control_.step();
+        sink_.step();
         if (visited_[u]) return;
         if (u == destination) {
             if (length == solver::Graph::cycle_size) {
@@ -102,8 +131,7 @@ private:
                 if (solver::validate_candidate(job_, candidate) != c29s::Error::ok ||
                     (job_.graph.mainnet_parameters() && !c29s::verify(job_.pre_pow, job_.nonce, candidate.edges)))
                     throw Error(ErrorCode::driver, "Recovered GPU proof failed independent CPU verification");
-                result_.candidates.push_back(candidate);
-                if (result_.candidates.size() == limits_.max_solutions) throw Halt{solver::Status::solution_limit};
+                sink_.emit(candidate);
             }
             return;
         }
@@ -118,14 +146,108 @@ private:
     algorithm::Survivor* records_;
     std::uint32_t count_;
     const solver::Job& job_;
-    const solver::Limits& limits_;
-    solver::Result& result_;
-    Control& control_;
-    std::unique_ptr<std::uint32_t[]> labels_, heads_;
-    std::unique_ptr<Link[]> links_;
-    std::unique_ptr<std::uint8_t[]> visited_;
+    SearchSink& sink_;
+    std::uint32_t* labels_, * heads_;
+    Link* links_;
+    std::uint8_t* visited_;
     c29s::Proof path_{};
 };
+// Deferred-tail state. One searching worker maximum; completed outcomes queue
+// FIFO with a hard bound of two unharvested entries (park rejects the third).
+struct TailState {
+    solver::Identity identity{};
+    std::uint32_t nonce = 0;
+    solver::Status status = solver::Status::complete;
+    std::vector<solver::Candidate> candidates;
+    double cpu_recovery_seconds = 0;
+    std::uint64_t work_steps = 0;
+    bool driver_error = false;
+    int native_code = 0;
+    std::string message;
+    std::stop_token watch; // the parked graph's cancellation token, rechecked at harvest
+};
+class TailSink final : public SearchSink {
+public:
+    TailSink(std::stop_token stop, std::uint64_t& budget, unsigned max_solutions, TailState& outcome)
+        : stop_(stop), budget_(budget), max_solutions_(max_solutions), outcome_(outcome) {}
+    void check() const override { if (stop_.stop_requested()) throw Halt{solver::Status::cancelled}; }
+    void step() override {
+        if (stop_.stop_requested()) throw Halt{solver::Status::cancelled};
+        if (!budget_) throw Halt{solver::Status::work_limit};
+        --budget_; ++outcome_.work_steps;
+    }
+    void emit(const solver::Candidate& candidate) override {
+        outcome_.candidates.push_back(candidate);
+        if (outcome_.candidates.size() == max_solutions_) throw Halt{solver::Status::solution_limit};
+    }
+private:
+    std::stop_token stop_;
+    std::uint64_t& budget_;
+    unsigned max_solutions_;
+    TailState& outcome_;
+};
+// Host-only pipelined tail storage: the compact survivor records copied out of
+// the GPU workspace plus the search working arrays, all bounded by the plan's
+// documented host payload bound (46 bytes per survivor capacity slot). The
+// GPU workspace stays free for the next graph while the search runs here.
+struct TailSlot {
+    mutable std::mutex mutex;
+    mutable std::condition_variable done;
+    std::jthread worker;
+    bool searching = false;
+    std::deque<TailState> outcomes; // completed, unharvested, FIFO, hard bound two
+    std::unique_ptr<algorithm::Survivor[]> records;
+    std::unique_ptr<std::uint32_t[]> labels, heads;
+    std::unique_ptr<Link[]> links;
+    std::unique_ptr<std::uint8_t[]> visited;
+    unsigned capacity = 0;
+    // Park context: consumed only by the searching worker; the next park joins
+    // that worker before overwriting any of these fields.
+    solver::Job job{};
+    solver::Limits limits{};
+    std::stop_token stop{};
+    std::uint64_t budget = 0;
+    std::uint32_t count = 0;
+    void reallocate(unsigned survivor_capacity) {
+        records = std::make_unique<algorithm::Survivor[]>(survivor_capacity);
+        labels = std::make_unique<std::uint32_t[]>(2ULL*survivor_capacity);
+        heads = std::make_unique<std::uint32_t[]>(2ULL*survivor_capacity);
+        links = std::make_unique<Link[]>(2ULL*survivor_capacity);
+        visited = std::make_unique<std::uint8_t[]>(2ULL*survivor_capacity);
+        capacity = survivor_capacity;
+    }
+};
+void run_tail(TailSlot& slot) {
+    TailState outcome;
+    outcome.identity = slot.job.identity;
+    outcome.nonce = slot.job.nonce;
+    outcome.watch = slot.stop;
+    const auto begin = Clock::now();
+    try {
+        TailSink sink(slot.stop, slot.budget, slot.limits.max_solutions, outcome);
+        Recovery search(slot.records.get(), slot.count, slot.job, sink,
+                        slot.labels.get(), slot.heads.get(), slot.links.get(), slot.visited.get());
+        search.run();
+        // Cancellation also invalidates any candidates found just before job
+        // replacement, mirroring the synchronous post-solve rule.
+        if (outcome.watch.stop_requested()) { outcome.status = solver::Status::cancelled; outcome.candidates.clear(); }
+    } catch (const Halt& halted) {
+        outcome.status = halted.status;
+        if (halted.status == solver::Status::cancelled) outcome.candidates.clear();
+    } catch (const Error& error) {
+        outcome.driver_error = true; outcome.native_code = error.native_code();
+        outcome.message = error.what(); outcome.candidates.clear();
+    } catch (...) {
+        outcome.driver_error = true; outcome.message = "unknown pipelined tail failure"; outcome.candidates.clear();
+    }
+    outcome.cpu_recovery_seconds = std::chrono::duration<double>(Clock::now()-begin).count();
+    {
+        std::lock_guard lock(slot.mutex);
+        slot.searching = false;
+        slot.outcomes.push_back(std::move(outcome));
+    }
+    slot.done.notify_all();
+}
 }
 MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const SolverOptions& options) {
     validate(graph, limits, options);
@@ -210,9 +332,20 @@ struct CudaSolver::Configuration {
     ExecutorFactory factory;
     mutable std::mutex mutex;
     mutable std::unique_ptr<Resources> resources;
+    mutable TailSlot tail; // pipelined-tail host storage; bounded, depth-limited
+    // Set when a harvested tail reported invalid survivor data or a failed
+    // proof verification: cached GPU resources are never reused afterwards.
+    mutable std::atomic<bool> poisoned{false};
     Configuration(SolverOptions o,std::shared_ptr<Driver> d,ExecutorFactory f)
         : options(o),driver(std::move(d)),factory(std::move(f)) {
         if (std::getenv("TST_CUDA_NO_PERSISTENCE")) options.reuse_resources=false;
+    }
+    ~Configuration() {
+        // A searching worker references tail-owned memory and cannot publish
+        // while this destructor holds no lock; move the handle out and let the
+        // local scope join it before the members below are destroyed.
+        std::jthread worker;
+        { std::lock_guard lock(tail.mutex); worker = std::move(tail.worker); }
     }
 };
 CudaSolver::CudaSolver() : CudaSolver(SolverOptions{}) {}
@@ -258,7 +391,7 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
         if (slots > limits.max_solutions*sizeof(solver::Candidate) &&
             slots - limits.max_solutions*sizeof(solver::Candidate) > limits.memory_bytes-plan.total_bytes())
             throw Halt{solver::Status::memory_limit};
-        if (resources && (resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
+        if (resources && (configuration_->poisoned.load() || resources->plan.v2!=plan.v2 || resources->plan.edges!=plan.edges || resources->plan.survivor_capacity!=plan.survivor_capacity || resources->plan.buckets!=plan.buckets || resources->plan.endpoint_locality!=plan.endpoint_locality || resources->plan.fused_rebucket!=plan.fused_rebucket)) {
             Timer timer{result.statistics.teardown_seconds};
             auto previous=resources->cleanup; resources.reset(); check_cleanup(previous);
         }
@@ -327,11 +460,48 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
                     if (count > plan.edges) throw Error(ErrorCode::driver, "Invalid survivor counter");
                     result.statistics.survivors = count;
                     if (count > plan.survivor_capacity) throw Halt{solver::Status::memory_limit};
-                    if (count) {
+                    if (options.pipelined_tail) {
+                        auto& slot = configuration_->tail;
+                        {
+                            // Bounded depth: one searching worker; at most two
+                            // unharvested outcomes. The join never blocks at full
+                            // size because GPU stages outlast the deferred search.
+                            std::unique_lock slot_lock(slot.mutex);
+                            slot.done.wait(slot_lock, [&slot] { return !slot.searching; });
+                            if (slot.outcomes.size() >= 2)
+                                throw Error(ErrorCode::invalid_request, "pipelined tails not harvested; two outcomes already pending");
+                        }
+                        if (slot.worker.joinable()) slot.worker.join();
+                        if (count) {
+                            // Compact survivor data crosses into solver-owned host
+                            // buffers; the GPU workspace is immediately reusable
+                            // for the next graph while the search runs.
+                            if (slot.capacity != plan.survivor_capacity) slot.reallocate(plan.survivor_capacity);
+                            control.perform(count, [&] { executor->read({slot.records.get(), count}); });
+                            result.statistics.host_payload_bytes = 46ULL*count + slots;
+                            result.statistics.workspace_peak_bytes = plan.device_bytes + result.statistics.host_payload_bytes;
+                            slot.job = job; slot.limits = limits; slot.stop = stop;
+                            slot.budget = limits.work_steps - result.statistics.work_steps; slot.count = count;
+                            { std::lock_guard slot_lock(slot.mutex); slot.searching = true; }
+                            slot.worker = std::jthread([&slot] { run_tail(slot); });
+                        } else {
+                            // Zero survivors: nothing to search. Park a trivial
+                            // completed tail so one park per solve stays uniform.
+                            TailState state;
+                            state.identity = job.identity; state.nonce = job.nonce; state.watch = stop;
+                            state.status = stop.stop_requested() ? solver::Status::cancelled : solver::Status::complete;
+                            { std::lock_guard slot_lock(slot.mutex); slot.outcomes.push_back(std::move(state)); }
+                        }
+                    } else if (count) {
                         auto records = std::make_unique<algorithm::Survivor[]>(count);
                         control.perform(count, [&] { executor->read({records.get(), count}); });
                         Timer cpu_timer{result.statistics.cpu_recovery_seconds};
-                        Recovery recovery(records.get(), count, job, limits, result, control);
+                        auto labels = std::make_unique<std::uint32_t[]>(2ULL*count);
+                        auto heads = std::make_unique<std::uint32_t[]>(2ULL*count);
+                        auto links = std::make_unique<Link[]>(2ULL*count);
+                        auto visited = std::make_unique<std::uint8_t[]>(2ULL*count);
+                        DirectSink sink(limits, result, control);
+                        Recovery recovery(records.get(), count, job, sink, labels.get(), heads.get(), links.get(), visited.get());
                         result.statistics.host_payload_bytes = 46ULL*count + slots;
                         result.statistics.workspace_peak_bytes = plan.device_bytes + result.statistics.host_payload_bytes;
                         recovery.run();
@@ -378,6 +548,36 @@ solver::Result CudaSolver::solve(const solver::Job& job, const solver::Limits& l
     }
     result.statistics.elapsed_seconds = std::chrono::duration<double>(Clock::now()-begin).count();
     return result;
+}
+TailOutcome CudaSolver::take_pending_tail() const {
+    std::unique_lock lock(configuration_->mutex,std::try_to_lock);
+    if (!lock.owns_lock()) throw Error(ErrorCode::invalid_request,"CUDA solver is already executing");
+    auto& slot = configuration_->tail;
+    std::unique_lock slot_lock(slot.mutex);
+    if (!slot.searching && slot.outcomes.empty()) return {};
+    slot.done.wait(slot_lock, [&slot] { return !slot.searching && !slot.outcomes.empty(); });
+    auto state = std::move(slot.outcomes.front());
+    slot.outcomes.pop_front();
+    slot_lock.unlock();
+    if (state.driver_error) configuration_->poisoned.store(true);
+    else if (state.status == solver::Status::complete && state.watch.stop_requested()) {
+        // Cancellation between completion and harvest invalidates the proof
+        // search exactly as the synchronous post-solve rule does.
+        state.status = solver::Status::cancelled;
+        state.candidates.clear();
+    }
+    TailOutcome outcome;
+    outcome.valid = true;
+    outcome.identity = std::move(state.identity);
+    outcome.nonce = state.nonce;
+    outcome.status = state.status;
+    outcome.candidates = std::move(state.candidates);
+    outcome.cpu_recovery_seconds = state.cpu_recovery_seconds;
+    outcome.work_steps = state.work_steps;
+    outcome.driver_error = state.driver_error;
+    outcome.native_code = state.native_code;
+    outcome.message = std::move(state.message);
+    return outcome;
 }
 #ifndef TST_HAS_CUDA
 bool kernels_built() noexcept { return false; }
