@@ -1,0 +1,118 @@
+{
+ "phase": "2H.1 CUDA memory and computational efficiency \u2014 register-cached single-read trim",
+ "base_commit": "890bcf6 (negative 2G.4 receipt; solver tree equal to accepted 07c6fbd)",
+ "code_commit": "34f349b (tst_v2_trim loads each edge once into an 18-entry per-thread register cache; 1024-thread launch; in-kernel legacy two-read fallback)",
+ "revert_commit": "e6cbd53 (prototype removed; tree restored byte-identical to 890bcf6)",
+ "binary_sha256": {
+  "ctrl": "9fae0f22256ec3ee583a0019e585c213719b49c9d104f755128bcd9b4834eec0",
+  "reg_read": "67133c127e6dbceebab2a3672dd17e93f52cf614724b4a5d6406965e87799782"
+ },
+ "hardware": "NVIDIA GeForce RTX 3080 12 GB, SM 8.6, Windows, driver 621.01, 350 W limit, CUDA 13.5 / MSVC Release, stock clocks",
+ "preimplementation_quantification": {
+  "model": "Every tst_v2_trim pass reads each live edge twice (classify loop, then filter/append loop). Passes 1-8 hold ~118 ms of the 0.158 s trim stage and run at the ~390 GB/s effective DRAM rate established by the phase 2D magazines receipt. Eliminating the second read removes ~10 GB of ~30 GB early-pass traffic; predicted trim -15..-20%, complete-graph +6..9%.",
+  "coverage": "Memory-plan construction bounds in_cap <= 18432 (local_bits <= 14), so a 1024-thread block with an 18-edge per-thread register cache covers every planned capacity; ptxas reports 50 registers, 0 bytes spill, 4224 bytes smem, zero stack frame.",
+  "outcome": "Model falsified by measurement: the eliminated reads were not a binding cost."
+ },
+ "upstream_consultation": "Tromp mean.cu (pinned 5585282, GPL-2.0-or-later, admitted per third_party/README.md) was consulted for structure only; its Round kernel also re-reads every edge twice per pass (classify, then filter/append), corroborating that the double read is not the binding cost. No new upstream source, PTX or binary was imported.",
+ "trim_rounds_curve_nonce41": {
+  "method": "Single cold graph, seed 0 nonce 41, 29 bits, one process per point, ctrl series then reg series, 0.5 s gaps, GPU idle before each run; trimming_seconds from the solver's own stage clock.",
+  "rounds_2": {
+   "ctrl": 0.097814,
+   "reg": 0.096813,
+   "delta_percent": -1.02
+  },
+  "rounds_4": {
+   "ctrl": 0.116728,
+   "reg": 0.115643,
+   "delta_percent": -0.93
+  },
+  "rounds_8": {
+   "ctrl": 0.130867,
+   "reg": 0.130593,
+   "delta_percent": -0.21
+  },
+  "rounds_16": {
+   "ctrl": 0.141299,
+   "reg": 0.141263,
+   "delta_percent": -0.03
+  },
+  "rounds_128": {
+   "ctrl": 0.159090,
+   "reg": 0.159160,
+   "delta_percent": 0.04
+  },
+  "survivors": "62694873 / 21288928 / 6445366 / 1810723 identical between binaries at every round count"
+ },
+ "method": "Screen pair s1 only: 28 graphs/process, nonces 0..27, seed 0, 29 bits, 64 rounds (128 side passes); window = completion 4..27 (23 graphs) from ~0.2 s polling (+/-3%); trapezoidal gross board energy; steady_gps from per-graph solver clock; GPU confirmed idle before each process; 80 C thermal stop; 120 s watchdog; order ctrl,reg. Machine colder than earlier phases (max ~41 C vs 44-48 C), dynamic clocks.",
+ "results": {
+  "s1-ctrl": {
+   "gps": 2.910763,
+   "mean_w": 247.84,
+   "gpj": 0.011745,
+   "steady_gps": 2.9471,
+   "trim": 0.156190,
+   "gen": 0.103269,
+   "rec": 0.079865,
+   "peak_mib": 7886,
+   "max_temp": 40.34,
+   "complete": 28
+  },
+  "s1-reg": {
+   "gps": 2.998365,
+   "mean_w": 244.34,
+   "gpj": 0.012271,
+   "steady_gps": 2.9579,
+   "trim": 0.154882,
+   "gen": 0.103728,
+   "rec": 0.079418,
+   "peak_mib": 7886,
+   "max_temp": 40.75,
+   "complete": 28
+  }
+ },
+ "delta_percent_reg_vs_ctrl": {
+  "gps": 3.006,
+  "steady_gps": 0.366,
+  "trim": -0.836,
+  "gen": 0.445,
+  "rec": -0.559,
+  "gpj": 4.483,
+  "mean_w": -3.5,
+  "note": "Polled GPS and GPJ move more than the solver's own stage clocks; the stage-level trim reduction is -0.8% and the per-round curve is flat at every point, so the polled differences are inside the +/-3% single-pair polling uncertainty on a cold machine. No end-to-end metric reaches the 5% bar."
+ },
+ "correctness": {
+  "native_reduced_v2_assertions": {
+   "reg_binary": 403,
+   "result": "pass"
+  },
+  "nonce41_full_differential": {
+   "survivors": 132054,
+   "identical": "both binaries",
+   "proof": "identical 32-edge proof equal to the retained officially accepted seed-0 nonce-41 proof",
+   "trim_passes": 128,
+   "work_steps": "identical 207233285477",
+   "peak_mib_both": 7886,
+   "after_mib": 0,
+   "result": "pass"
+  },
+  "screen_pair_graph_identity": {
+   "graphs_per_process": 28,
+   "fields": [
+    "nonce",
+    "status",
+    "survivors"
+   ],
+   "mismatches": 0,
+   "result": "pass"
+  },
+  "note": "The register path changes append order inside destination buckets; survivor sets, hash-table recovery and CPU verification are order-independent, confirmed by the differentials. The historical mainnet fixture gate remains OPEN. Compute Sanitizer not run: prototype rejected and removed."
+ },
+ "architectural_limitation": {
+  "binding_constraint": "Per-edge append path: one global atomicAdd ticket plus one scattered 8-byte store per retained edge into 32,768 uniform destination buckets (~4x sector amplification, ~43% DRAM utilization; the same pattern the magazines receipt measured at ~388 GB/s effective in generation). Read traffic is not binding: halving per-pass edge reads moved every round-count point by at most ~1%.",
+  "read_side": "The classify-loop re-read is effectively free (bucket rows stay L2-resident within a block's lifetime and reads are perfectly coalesced). Compact 6-byte edge records would cut logical read traffic ~25% with the same binding write path and unaligned 48-bit access overhead; no credible >=5% path, so not implemented.",
+  "endpoint_computation": "Filter-loop endpoint recompute is a handful of ALU ops per edge; not material.",
+  "atomic_contention": "Warp-aggregated ticket reduction has ~1.5% same-destination collision per warp at 32,768 buckets (magazines receipt); no gain without domain sweeps. Sequential sweep staging was measured 3.6x slower in the phase 2F gen2d experiment.",
+  "remaining_paths": "Tromp SeedA/SeedB-style magazine staging needs block-local destination partitions (NX=64): at 32,768 uniform destinations a pass-1 block holds ~0.3 retained edges per destination, so staging requires either a second full re-bucketing pass (adds at least the traffic it saves) or a two-level counting-sort redesign of layout, executor, capacity model and validation harness. That is a separately authorized architecture task, not a bounded kernel experiment."
+ },
+ "decision": "Reject and remove. The single-read register cache performs exactly as engineered (50 registers, zero spills, all planned capacities covered, exact survivors and identical proof), but trimming improves only -0.8% and the per-round curve is flat at rounds 2/4/8/16/128 (-1.0/-0.9/-0.2/-0.0/+0.04%), far below the 5% bar; steady GPS +0.37% is inside noise. The eliminated second read was already absorbed by L2/overlap; V2 trimming is bound by the append scatter/atomic path. No further optimization attempted. Atlas stayed internet-offline; no live mining, merge, AMD work, hardware tuning, or system or Vega changes."
+}
