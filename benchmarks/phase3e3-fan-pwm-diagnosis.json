@@ -1,0 +1,104 @@
+{
+ "schema": "tst-amd-fan-pwm-diagnosis-v1",
+ "phase": "3E.3",
+ "device": "Deneb RX Vega 56/64, PCI 1002:687f, amdgpu Linux 7.0",
+ "symptom": "Independent fan-controller restarts interrupted longer Phase 3E.2 benchmark arms whenever the thermal curve requested more than 40% PWM.",
+ "pre_fix": {
+  "window_utc": "2026-12-05T05:35:51Z..2026-12-05T05:44:21Z",
+  "pwm_readback_mismatch_exits": 10,
+  "systemd_restarts": 10,
+  "consequence": "Each exit restored firmware automatic mode; the supervisor failed closed on missing/stale healthy status. No thermal threshold was bypassed."
+ },
+ "measured_write_readback": [
+  {
+   "commanded": 102,
+   "readback": 102
+  },
+  {
+   "commanded": 110,
+   "readback": 109
+  },
+  {
+   "commanded": 128,
+   "readback": 126
+  },
+  {
+   "commanded": 140,
+   "readback": 139
+  },
+  {
+   "commanded": 153,
+   "readback": 153
+  },
+  {
+   "commanded": 179,
+   "readback": 177
+  },
+  {
+   "commanded": 200,
+   "readback": 198
+  },
+  {
+   "commanded": 204,
+   "readback": 204
+  },
+  {
+   "commanded": 230,
+   "readback": 228
+  },
+  {
+   "commanded": 255,
+   "readback": 255
+  }
+ ],
+ "root_cause": "amdgpu on Vega10 reports pwm1 from the live FDO duty register rescaled through FMAX_DUTY100, not the commanded value. The original strict equality check therefore raised \"PWM readback mismatch\" for ordinary correct writes above 40%.",
+ "correction": {
+  "file": "tools/amd_fan_control.py",
+  "script_sha256": "3641813dd4e65cd07af6b0d5bf900a6e01ef287fe902fd34b68f05f1cdb91e1e",
+  "service": "services/tst-amd-fan@.service",
+  "service_sha256": "aa07e021472da3b0ee018a244eca2ea42fba332e9c7f8391d871f54d0b3246b6",
+  "readback_tolerance_counts": 3,
+  "consecutive_mismatch_limit": 5,
+  "mismatch_action": "Publish an unhealthy fault, command 100% while unconfirmed, and restore firmware automatic mode after five consecutive mismatches. StartLimitBurst=10 per 600 s prevents a persistently failing controller from flapping.",
+  "status_fields_added": [
+   "controller",
+   "mode",
+   "pwm_readback",
+   "target_pct"
+  ]
+ },
+ "post_fix": {
+  "installed_utc": "2026-12-05T06:23:16Z",
+  "installed_hashes_match_repository": true,
+  "boot_hwmon_registration_race_restarts": 3,
+  "registration_race_detail": "The controller rejected startup before taking fan ownership while hwmon nodes were still registering; these safe retries are bounded by StartLimit and do not restore or override another controller.",
+  "pwm_readback_mismatch_exits_since_install": 0,
+  "service_restarts_after_registration_settled": 0,
+  "phase3e3_pwm_range": [
+   102,
+   120
+  ],
+  "phase3e3_fan_rpm_range": [
+   2354,
+   2737
+  ],
+  "phase3e3_max_labelled_temperatures_c": {
+   "edge": 45.0,
+   "junction": 53.0,
+   "mem": 48.0
+  },
+  "phase3e3_thermal_stops": 0,
+  "phase3e3_population": "32 consecutive nonces in each mode completed; the curve raised PWM above 40% and the controller remained healthy with accepted quantized readback."
+ },
+ "thresholds_unchanged": {
+  "vendor_critical_c": {
+   "edge": 85,
+   "junction": 105,
+   "mem": 95
+  },
+  "supervisor_stop_c": 85,
+  "controller_curve_c": "40% through effective 40 C, 100% at 75 C; decreases limited to about three percentage points per second",
+  "note": "No clock, voltage, power-limit or vendor thermal threshold was changed."
+ },
+ "decision": "Confirmed strict-equality defect corrected. Readback tolerance, fail-safe forcing, bounded restart policy and firmware restoration retained; no further fan-controller defect was observed."
+}

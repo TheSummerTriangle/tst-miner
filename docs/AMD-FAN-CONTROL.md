@@ -45,6 +45,16 @@ consecutive mismatches it exits, which restores firmware automatic mode.
 in firmware mode instead of flapping. The status file also publishes
 `controller`, `mode`, `pwm_readback` and `target_pct` for fleet telemetry.
 
+Phase 3E.3 confirmed the diagnosis on the same card. Ten strict-equality exits
+between 05:35 and 05:44 UTC each dropped the fan to firmware mode. After the
+hash-matched correction was installed, no readback-mismatch exit occurred. A
+supervised 32-nonce population in each solver mode drove the curve from 40% to
+47% PWM (102→120) and 2,737 RPM without a restart, readback fault or thermal stop;
+the maximum labelled temperatures were 45/53/48 C (edge/junction/memory), well
+below the unchanged vendor and supervisor limits. Three startup retries at boot
+were hwmon-registration races that failed closed before taking ownership, not
+readback faults. [Sanitized diagnosis](../benchmarks/phase3e3-fan-pwm-diagnosis.json).
+
 ## Authorized installation and restoration
 
 This phase installed and enabled one new systemd instance on the verified
