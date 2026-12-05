@@ -474,7 +474,11 @@ void native_reduced(int ordinal) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
     if(trace_progress) { std::cout<<"progress: stage:differentials\n"; std::cout.flush(); }
-    for (auto bits : {10u, 12u, 14u}) for (unsigned seed : {0u, 1u}) {
+    // Sanitizer runs are heavily instrumented; a quick subset keeps them inside
+    // the fixed 30 s native deadline while exercising every staged kernel path.
+    const bool quick=std::getenv("TST_CUDA_TEST_QUICK")!=nullptr;
+    for (auto bits : quick ? std::vector<unsigned>{10u} : std::vector<unsigned>{10u, 12u, 14u})
+        for (unsigned seed : quick ? std::vector<unsigned>{0u} : std::vector<unsigned>{0u, 1u}) {
         if(trace_progress) { std::cout<<"progress: differential bits="<<bits<<" seed="<<seed<<"\n"; std::cout.flush(); }
         auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;
