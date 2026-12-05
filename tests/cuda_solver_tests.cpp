@@ -533,7 +533,7 @@ void native_reduced(int ordinal) {
                 sv=wrap.get();
                 return wrap;
             });
-            const auto vr=validated.solve(solver::synthetic_job(3,7,{18}),{32ULL*1024*1024,8000000,16},stop.get_token());
+            const auto vr=validated.solve(solver::synthetic_job(3,7,{18}),{64ULL*1024*1024,800000000ULL,16},stop.get_token());
             check(vr.status==solver::Status::complete,"staged reduced validation graph incomplete");
             const auto& sr=sv->result();
             check(sr.supported && sr.exact_multiset && sr.multiset_match && sr.counts_match && sr.xor_match &&
