@@ -167,6 +167,104 @@ __kernel void gather(CONST_PLANES(src),__global const uint* counts,
         else atomic_or(status,2u);
     }
 }
+// Phase 3E.3 split-plane 48-bit bucket records. The bucket index supplies the
+// high bits of the current-side endpoint; only its bucket-local low bits and the
+// full opposite endpoint are stored. The two planes are naturally aligned.
+#define CLOCAL(prefix) __global ushort* prefix##l0,__global ushort* prefix##l1,__global ushort* prefix##l2,__global ushort* prefix##l3
+#define CLOCALC(prefix) __global const ushort* prefix##l0,__global const ushort* prefix##l1,__global const ushort* prefix##l2,__global const ushort* prefix##l3
+#define CLOTHER(prefix) __global uint* prefix##o0,__global uint* prefix##o1,__global uint* prefix##o2,__global uint* prefix##o3
+#define CLOTHERC(prefix) __global const uint* prefix##o0,__global const uint* prefix##o1,__global const uint* prefix##o2,__global const uint* prefix##o3
+#define CPASS(prefix) prefix##l0,prefix##l1,prefix##l2,prefix##l3,prefix##o0,prefix##o1,prefix##o2,prefix##o3
+#define CLPASS(prefix) prefix##l0,prefix##l1,prefix##l2,prefix##l3
+#define COPASS(prefix) prefix##o0,prefix##o1,prefix##o2,prefix##o3
+inline uint compact_local(CLOCALC(src),uint shard_buckets,uint b,uint cap,uint slot) {
+    size_t index=(size_t)shard_offset(b,shard_buckets)*cap+slot;
+    switch(shard_number(b,shard_buckets)) {
+    case 0:return srcl0[index];case 1:return srcl1[index];
+    case 2:return srcl2[index];default:return srcl3[index];
+    }
+}
+inline uint compact_other(CLOTHERC(src),uint shard_buckets,uint b,uint cap,uint slot) {
+    size_t index=(size_t)shard_offset(b,shard_buckets)*cap+slot;
+    switch(shard_number(b,shard_buckets)) {
+    case 0:return srco0[index];case 1:return srco1[index];
+    case 2:return srco2[index];default:return srco3[index];
+    }
+}
+inline void compact_append(uint bucketed,uint opposite,CLOCAL(dst),CLOTHER(dst),
+    __global uint* counts,uint cap,uint bits,uint shard_buckets,__global uint* status) {
+    uint b=bucketed>>bits,slot=atomic_inc(counts+b);
+    if(slot>=cap) {atomic_or(status,1u);return;}
+    ushort low=(ushort)(bucketed&((1u<<bits)-1));
+    size_t index=(size_t)shard_offset(b,shard_buckets)*cap+slot;
+    switch(shard_number(b,shard_buckets)) {
+    case 0:dstl0[index]=low;dsto0[index]=opposite;break;
+    case 1:dstl1[index]=low;dsto1[index]=opposite;break;
+    case 2:dstl2[index]=low;dsto2[index]=opposite;break;
+    default:dstl3[index]=low;dsto3[index]=opposite;break;
+    }
+}
+__kernel void compact_generate(ulong k0,ulong k1,ulong k2,ulong k3,uint mask,
+    uint begin,uint count,CLOCAL(dst),CLOTHER(dst),__global uint* counts,
+    uint cap,uint bits,uint shard_buckets,__global uint* status) {
+    uint i=get_global_id(0);
+    if(i>=count/64) return;
+    ulong h[64]; block((Keys){k0,k1,k2,k3},begin+64*i,h);
+    for(uint j=0;j<64;++j) {
+        uint u=(uint)h[j]&mask,v=(uint)(h[j]>>32)&mask;
+        compact_append(u,v,CPASS(dst),counts,cap,bits,shard_buckets,status);
+    }
+}
+__attribute__((reqd_work_group_size(256,1,1)))
+__kernel void compact_trim(CLOCALC(src),CLOTHERC(src),CLOCAL(dst),CLOTHER(dst),
+    __global const uint* src_counts,__global uint* dst_counts,uint in_cap,
+    uint out_cap,uint bits,uint side,uint first,uint shard_buckets,__global uint* status) {
+    // Classification reads only the 16-bit local plane; the 32-bit opposite
+    // plane is loaded only for edges that survive filtering.
+    __local uint state[1024];
+    __local uint dead[256];
+    uint b=first+get_group_id(0),t=get_local_id(0),n=src_counts[b];
+    if(n>in_cap) {if(!t) atomic_or(status,1u);return;}
+    if(!n) return;
+    uint words=max(1u,(1u<<bits)/32),mask=(1u<<bits)-1;
+    for(uint j=t;j<2*words;j+=256) state[j]=0;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for(uint j=t;j<n;j+=256) {
+        uint low=compact_local(CLPASS(src),shard_buckets,b,in_cap,j);
+        uint node=low&mask,bit=1u<<(node&31),word=node>>5;
+        if(atomic_or(state+word,bit)&bit) atomic_or(state+words+word,bit);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    uint removed=0;
+    for(uint j=t;j<n;j+=256) {
+        uint low=compact_local(CLPASS(src),shard_buckets,b,in_cap,j);
+        uint node=low&mask;
+        if((state[words+(node>>5)]>>(node&31))&1) {
+            uint opposite=compact_other(COPASS(src),shard_buckets,b,in_cap,j);
+            compact_append(opposite,(b<<bits)|low,CPASS(dst),dst_counts,out_cap,bits,shard_buckets,status);
+        } else ++removed;
+    }
+    dead[t]=removed;barrier(CLK_LOCAL_MEM_FENCE);
+    for(uint stride=128;stride;stride>>=1) {
+        if(t<stride) dead[t]+=dead[t+stride];
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if(!t) atomic_add(status+1,dead[0]);
+}
+__kernel void compact_gather(CLOCALC(src),CLOTHERC(src),__global const uint* counts,
+    uint cap,uint first,__global uint2* tail,uint capacity,uint bits,uint side,
+    uint shard_buckets,__global uint* status) {
+    uint b=first+get_group_id(0),n=counts[b];
+    if(n>cap) {if(!get_local_id(0)) atomic_or(status,1u);return;}
+    for(uint j=get_local_id(0);j<n;j+=get_local_size(0)) {
+        uint low=compact_local(CLPASS(src),shard_buckets,b,cap,j);
+        uint opposite=compact_other(COPASS(src),shard_buckets,b,cap,j);
+        uint bucketed=(b<<bits)|low;
+        uint slot=atomic_inc(status+1);
+        if(slot<capacity) tail[slot]=side ? (uint2)(opposite,bucketed) : (uint2)(bucketed,opposite);
+        else atomic_or(status,2u);
+    }
+}
 inline uint hash_edge(uint2 e,uint mask) {
     ulong x=(ulong)e.x|((ulong)e.y<<32);
     x^=x>>33;x*=0xff51afd7ed558ccdUL;x^=x>>33;

@@ -21,3 +21,13 @@ and [phase3e2-opencl-deferred-recovery-summary.json](phase3e2-opencl-deferred-re
 retain the Phase 3E.2 paired throughput screen, bounded population and sanitized
 summary. The population window includes known solution nonces 41 and 43; it is not
 a base-rate estimate. PPT is sampled sensor data, not board power.
+
+[phase3e3-opencl-compact-paired.json](phase3e3-opencl-compact-paired.json),
+[phase3e3-compact-population-40-71.json](phase3e3-compact-population-40-71.json),
+[phase3e3-opencl-compact-summary.json](phase3e3-opencl-compact-summary.json) and
+[phase3e3-fan-pwm-diagnosis.json](phase3e3-fan-pwm-diagnosis.json) retain the
+Phase 3E.3 compact-record prototype, three paired complete-graph screens, a
+32-nonce yield differential, the exact survivor/payload validation and the fan
+PWM-readback diagnosis. The compact path is exact and 1.812 GiB smaller but
+28–30% slower; the accepted deferred control is unchanged. PPT is sampled sensor
+data, not board power.

@@ -14,11 +14,14 @@ requires the independent fan controller for both paths.
 --shard-indexing compares pipeline control with strength-reduced shard addressing.
 --deferred-recovery compares the accepted pipeline with endpoint-only search and
 conditional targeted edge-ID recovery.
+--compact-edges compares that deferred control with split-plane 48-bit bucket
+records and requires the independent fan controller.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -38,7 +41,18 @@ def fields(line):
     return result
 
 
-def wait_for_vram(pci_bus):
+def plan_device_bytes(solver,flags):
+    """Read the planned device payload without loading a driver."""
+    result=subprocess.run([solver,'--plan','--edge-bits','29','--allow-full-size',
+                           '--memory-bytes','8589934592','--max-solutions','64',*flags],
+                          capture_output=True,text=True,timeout=20)
+    match=re.search(r'device_payload_bytes=(\d+)',result.stdout)
+    if result.returncode or not match:
+        raise RuntimeError('solver plan did not report a device payload: '+result.stdout+result.stderr)
+    return int(match.group(1))
+
+
+def wait_for_vram(pci_bus,required_bytes):
     """Wait for deferred driver reclamation; never relax the solver's reserve."""
     root=Path('/sys/bus/pci/devices')/pci_bus
     if root.parent!=Path('/sys/bus/pci/devices'):
@@ -47,7 +61,7 @@ def wait_for_vram(pci_bus):
     while time.monotonic()-start<10:
         total=int((root/'mem_info_vram_total').read_text())
         used=int((root/'mem_info_vram_used').read_text())
-        if total-used>=7792230408+536870912:
+        if total-used>=required_bytes+536870912:
             return time.monotonic()-start
         time.sleep(0.1)
     raise RuntimeError('target VRAM has not reclaimed enough space within 10 seconds')
@@ -66,16 +80,17 @@ def main():
     parser.add_argument('--pipeline', action='store_true', help='compare full-pass control with paired status snapshots; require independent fan')
     parser.add_argument('--shard-indexing', action='store_true', help='compare pipeline control with power-of-two shard addressing')
     parser.add_argument('--deferred-recovery', action='store_true', help='compare pipeline control with deferred proof-edge recovery')
+    parser.add_argument('--compact-edges', action='store_true', help='compare deferred control with split-plane 48-bit bucket records')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing,args.deferred_recovery))>1:
+    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing,args.deferred_recovery,args.compact_edges))>1:
         parser.error('select one comparison')
     output = Path(args.output)
     if output.exists() and not args.resume:
         parser.error('output already exists; use --resume to preserve completed arms')
     receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
-                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, deferred_recovery_comparison=args.deferred_recovery, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, deferred_recovery_comparison=args.deferred_recovery, compact_edges_comparison=args.compact_edges, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
     if args.hash_batch:
         receipt['control_flags']=['--batched','--early-trim']
         receipt['optimized_flags']=['--batched','--early-trim','--hash-batch']
@@ -91,9 +106,12 @@ def main():
     if args.deferred_recovery:
         receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline','--shard-indexing']
         receipt['optimized_flags']=receipt['control_flags']+['--deferred-recovery']
+    if args.compact_edges:
+        receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline','--shard-indexing','--deferred-recovery']
+        receipt['optimized_flags']=receipt['control_flags']+['--compact-edges']
     if args.resume:
         previous=json.loads(output.read_text())
-        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','deferred_recovery_comparison','sequence','warmup_nonces','measured_nonces')):
+        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','deferred_recovery_comparison','compact_edges_comparison','sequence','warmup_nonces','measured_nonces')):
             parser.error('resume configuration/binary mismatch')
         receipt=previous
     for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
@@ -111,23 +129,30 @@ def main():
                     parser.error('incomplete arm requires review before resuming')
                 print(f'pair={pair_index} mode={mode} resumed_completed_arm=True',flush=True)
                 continue
-            command = [sys.executable, args.supervisor, '--pci-bus', args.pci_bus, '--seconds', '90', '--',
-                       args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29', '--allow-full-size',
-                       '--memory-bytes', '8589934592', '--work-steps', '1099511627776', '--max-solutions', '64',
-                       '--timeout-ms', '80000', '--graphs', '3', '--nonce', '40']
-            if args.early_trim or args.hash_batch or args.kernel_efficiency or args.pipeline or args.shard_indexing or args.deferred_recovery:
-                command.insert(command.index('--seconds'),'--require-fan')
-                command.append('--batched')
-                if args.shard_indexing or args.deferred_recovery:
-                    command+=receipt['optimized_flags' if mode=='batched' else 'control_flags'][1:]
+            require_fan=bool(args.early_trim or args.hash_batch or args.kernel_efficiency or args.pipeline
+                             or args.shard_indexing or args.deferred_recovery or args.compact_edges)
+            if require_fan:
+                arm_flags=['--batched']
+                if args.shard_indexing or args.deferred_recovery or args.compact_edges:
+                    arm_flags=list(receipt['optimized_flags' if mode=='batched' else 'control_flags'])
                 else:
-                    if args.hash_batch or args.kernel_efficiency or args.pipeline or mode=='batched':command.append('--early-trim')
-                    if args.kernel_efficiency or args.pipeline or (args.hash_batch and mode=='batched'):command.append('--hash-batch')
-                    if args.pipeline or (args.kernel_efficiency and mode=='batched'):command.append('--kernel-efficiency')
-                    if args.pipeline and mode=='batched':command.append('--pipeline')
-            elif mode == 'batched':
-                command.append('--batched')
-            reclaim_wait=wait_for_vram(args.pci_bus)
+                    if args.hash_batch or args.kernel_efficiency or args.pipeline or mode=='batched':
+                        arm_flags.append('--early-trim')
+                    if args.kernel_efficiency or args.pipeline or (args.hash_batch and mode=='batched'):
+                        arm_flags.append('--hash-batch')
+                    if args.pipeline or (args.kernel_efficiency and mode=='batched'):
+                        arm_flags.append('--kernel-efficiency')
+                    if args.pipeline and mode=='batched':
+                        arm_flags.append('--pipeline')
+            else:
+                arm_flags=['--batched'] if mode=='batched' else []
+            command = [sys.executable, args.supervisor, '--pci-bus', args.pci_bus, '--seconds', '90']
+            if require_fan:command.append('--require-fan')
+            command += ['--', args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29',
+                        '--allow-full-size', '--memory-bytes', '8589934592', '--work-steps',
+                        '1099511627776', '--max-solutions', '64', '--timeout-ms', '80000',
+                        '--graphs', '3', '--nonce', '40'] + arm_flags
+            reclaim_wait=wait_for_vram(args.pci_bus,plan_device_bytes(args.solver,arm_flags))
             result = subprocess.run(command, capture_output=True, text=True, timeout=110)
             graphs, telemetry = [], None
             for line in result.stdout.splitlines():

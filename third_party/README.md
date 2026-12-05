@@ -251,3 +251,13 @@ from the accepted Phase 3D.1 solver. API/CLI, tests, population/throughput harne
 and documentation are original GPL-3.0-or-later project code. The existing Phase
 3B per-file GPL-2.0-or-later election, notices and full alternative license text
 remain applicable. See [deferred-recovery evidence](../docs/AMD-DEFERRED-RECOVERY.md).
+
+## Phase 3E.3 AMD split-plane compact records
+
+No new upstream source, binary or dependency is admitted or imported.
+`src/opencl/kernels.cl` adds original compact generation/trim/gather kernels around
+the already admitted Tromp/Swap bucket and SipHash derivative notices, retaining
+the GPL-2.0-or-later alternative and existing per-file scope. `src/opencl/solver.cpp`,
+API/CLI, tests, comparison/population harness and documentation are original
+GPL-3.0-or-later project code. The compact path is opt-in; the accepted deferred
+control is unchanged. See [compact-edge evidence](../docs/AMD-COMPACT-EDGES.md).

@@ -64,36 +64,49 @@
 
 ## Current checkpoint
 
-Phase 3E.2 complete on phase3e/opencl-deferred-recovery from 4df2faf.
-The accepted eager-recovery solver remains control with --batched --early-trim
---hash-batch --kernel-efficiency --pipeline --shard-indexing, 1.00808 graphs/s
-baseline. Opt-in --deferred-recovery canonicalizes the survivor endpoint
-multigraph and runs the exact incremental 32-cycle DFS without IDs; only graphs
-with at least one endpoint cycle pay one targeted edge-ID regeneration sweep.
-Ambiguous, duplicate-ID, incomplete, over-bound or failed-validation mappings
-fall back to the unchanged eager path. The target-pair buffer adds 16,384 device
-bytes; resource reuse checks its capacity.
+Phase 3E.3 complete on phase3e/opencl-compact-edges from 2cb6437 plus the
+fan-readback correction c48db01. The accepted control is the Phase 3E.2 deferred
+solver: --batched --early-trim --hash-batch --kernel-efficiency --pipeline
+--shard-indexing --deferred-recovery. It measured 1.174531 graphs/s median in
+three matched pairs and 1.226129 graphs/s in a 32-nonce population.
 
-Three alternating paired screens improved median complete-graph throughput
-0.989531 -> 1.165697 graphs/s (+17.78%), with paired changes +17.78%, +17.05%,
-+19.67%. Nonce 42 (solution-free) recovery fell 0.2078 -> 0.0082 s; nonce 41
-(solution-bearing) fell 0.2041 -> 0.1498 s. A supervised 8-nonce population
-(40-47) found solutions at 41 and 43 in both modes with equal yield; deferred
-steady throughput was 1.240368 vs 0.996681 graphs/s. Observed targeted/no-sweep
-counts were 2/6 in that deliberately solution-enriched window; no base-rate claim
-is made (the theoretical 32-cycle rate is about 3.1%). Device payload is
-7,791,722,504 bytes; sampled peak VRAM 7,891,910,656 bytes. PPT is sensor data,
-not board power.
+Opt-in --compact-edges stores split-plane 48-bit bucket records: a uint16
+bucket-local current-side endpoint plus a uint32 full opposite endpoint. The
+bucket index reconstructs the full endpoint exactly. Capacities, checked atomic
+overflow, cancellation, resource reuse, zero endpoints, parallel edges,
+bipartite identity and the eager/deferred recovery paths are unchanged. Device
+payload falls 7,791,722,504 -> 5,845,696,520 bytes, saving 1,946,025,984 bytes
+(1.812 GiB); sampled peak VRAM fell 7,891,910,656 -> 5,945,909,248 bytes.
 
-Validation passed 38 host, 174 reduced native, 47 full deferred and 42 full
-control assertions. Seed 0 nonce 41 retained the exact 132,054 survivors and
-known 32-edge proof; nonce 43 produced a valid second proof; nonces 40/42 were
-negative. Longer 64/96-nonce population attempts were aborted safely by repeated
-pre-existing independent fan-controller PWM-readback restarts; the supervisor
-failed closed and no check was bypassed. Short arms stayed at or below 50 C,
-fan 2359-2384 rpm, and returned VRAM to 8,355,840 bytes. No hardware tuning, live
-mining, Frontier execution, NVIDIA change, main merge or infrastructure change
-was made. Historical mainnet fixture gate remains OPEN.
+The bounded first-pass prototype preserved exact survivor multisets at 15/16 bits
+and identical 339,360,477 full-size survivors, but generation rose 36% and the
+first trim pass 65%. The complete compact solver is exact but regressed median
+throughput 1.174531 -> 0.833462 graphs/s (-29.12%) with every paired change
+negative (-29.12%, -29.28%, -28.09%). It is retained only as an opt-in
+experimental memory path, not an accepted default optimization.
 
-See docs/AMD-DEFERRED-RECOVERY.md and the phase3e2 benchmark receipts. Commit,
-push and stop. Further optimization or benchmarking requires a new assignment.
+Correctness passed 44 host and 48 disabled CLI assertions; 134 reduced compact,
+180 reduced compact+deferred and 180 reduced control-deferred assertions; 53
+full control-deferred, 53 full compact-deferred, 51 full control capture and 71
+full compact comparison assertions. All 132,054 nonce-41 survivors match control
+SHA-256 67acc1002a7db94fa08f398205abe39bd027e8db0920157b8f6aafd1430f3177;
+the known 32-edge proof passed official Swap verification. A 32-nonce population
+(40-71) found solutions at 41, 43 and 52 with equal yield. Trim cancellation
+returned in 0.211375 s and paired cancellation in 0.016733 s.
+
+The independent fan controller's strict PWM-readback equality was diagnosed:
+Vega10 reports correct writes up to two counts lower, causing ten firmware-mode
+restarts between 05:35 and 05:44 UTC. The correction accepts three counts,
+forces 100% while unconfirmed, restores firmware mode after five mismatches and
+bounds restarts. Installed hashes match the repository; no mismatch exit or
+thermal stop occurred afterwards. The 32-nonce compact arm exercised PWM
+102-120 (40-47%), fan 2357-2737 rpm and at most 45/53/48 C edge/junction/memory.
+Thresholds were not changed; VRAM returned to 8,355,840 bytes.
+
+No hardware tuning, live mining, Frontier execution, NVIDIA change, main merge
+or infrastructure change was made. Deneb remained network-isolated. Historical
+mainnet fixture gate remains OPEN.
+
+See docs/AMD-COMPACT-EDGES.md, docs/AMD-FAN-CONTROL.md and the phase3e3
+benchmark receipts. Commit, push and stop. Further optimization or benchmarking
+requires a new assignment.

@@ -8,12 +8,14 @@ contiguous nonce range in fresh supervised processes. Runs are chunked so each
 supervised process stays short; a failing independent fan check still aborts the
 chunk instead of being bypassed. This establishes solution yield and recovery
 invocation frequency independently of the paired throughput harness. It does not
-connect to a pool, node or wallet.
+connect to a pool, node or wallet. With --compact-edges the optimized arm also
+stores split-plane 48-bit bucket records; the accepted eager control is unchanged.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -35,7 +37,17 @@ def fields(line):
     return result
 
 
-def wait_for_vram(pci_bus):
+def plan_device_bytes(solver, flags):
+    result = subprocess.run([solver, '--plan', '--edge-bits', '29', '--allow-full-size',
+                             '--memory-bytes', '8589934592', '--max-solutions', '64', *flags],
+                            capture_output=True, text=True, timeout=20)
+    match = re.search(r'device_payload_bytes=(\d+)', result.stdout)
+    if result.returncode or not match:
+        raise RuntimeError('solver plan did not report a device payload: ' + result.stdout + result.stderr)
+    return int(match.group(1))
+
+
+def wait_for_vram(pci_bus, required):
     root = Path('/sys/bus/pci/devices') / pci_bus
     if root.parent != Path('/sys/bus/pci/devices'):
         raise ValueError('invalid PCI identity')
@@ -43,7 +55,7 @@ def wait_for_vram(pci_bus):
     while time.monotonic() - start < 10:
         total = int((root / 'mem_info_vram_total').read_text())
         used = int((root / 'mem_info_vram_used').read_text())
-        if total - used >= 7791722504 + 536870912:
+        if total - used >= required + 536870912:
             return time.monotonic() - start
         time.sleep(0.1)
     raise RuntimeError('target VRAM has not reclaimed enough space within 10 seconds')
@@ -68,15 +80,18 @@ def wait_for_fan(pci_bus, timeout=45):
 def run_chunk(args, mode, nonce_start, graphs):
     seconds = min(120, max(45, graphs * 3 + 20))
     timeout_ms = min(300000, max(45000, graphs * 3000 + 15000))
+    flags = list(ACCEPTED)
+    if mode == 'deferred' or args.compact_edges:
+        flags.append('--deferred-recovery')
+    if mode == 'deferred' and args.compact_edges:
+        flags.append('--compact-edges')
     command = [sys.executable, args.supervisor, '--pci-bus', args.pci_bus,
                '--seconds', str(seconds), '--require-fan', '--',
                args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29',
                '--allow-full-size', '--memory-bytes', '8589934592', '--work-steps', '1099511627776',
                '--max-solutions', '64', '--timeout-ms', str(timeout_ms),
-               '--graphs', str(graphs), '--nonce', str(nonce_start)] + ACCEPTED
-    if mode == 'deferred':
-        command.append('--deferred-recovery')
-    reclaim = wait_for_vram(args.pci_bus)
+               '--graphs', str(graphs), '--nonce', str(nonce_start)] + flags
+    reclaim = wait_for_vram(args.pci_bus, plan_device_bytes(args.solver, flags))
     wait_for_fan(args.pci_bus)
     result = subprocess.run(command, capture_output=True, text=True, timeout=seconds + 20)
     graph_rows, telemetry = [], None
@@ -132,6 +147,7 @@ def main():
     parser.add_argument('--graphs', type=int, default=96)
     parser.add_argument('--chunk-graphs', type=int, default=24)
     parser.add_argument('--modes', choices=('control', 'deferred', 'both'), default='both')
+    parser.add_argument('--compact-edges', action='store_true', help='add split-plane 48-bit records to the optimized arm')
     args = parser.parse_args()
     if not 1 <= args.graphs <= 128 or not 1 <= args.chunk_graphs <= args.graphs:
         parser.error('invalid graph count')
@@ -141,7 +157,10 @@ def main():
     receipt = dict(schema='tst-opencl-deferred-population-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
                    nonce_start=args.nonce_start, graphs=args.graphs, chunk_graphs=args.chunk_graphs,
-                   control_flags=ACCEPTED, optimized_flags=ACCEPTED + ['--deferred-recovery'],
+                   compact_edges_comparison=args.compact_edges,
+                   control_flags=ACCEPTED + (['--deferred-recovery'] if args.compact_edges else []),
+                   optimized_flags=ACCEPTED + ['--deferred-recovery'] +
+                       (['--compact-edges'] if args.compact_edges else []),
                    arms=[])
     chunks = [(args.nonce_start + offset, min(args.chunk_graphs, args.graphs - offset))
               for offset in range(0, args.graphs, args.chunk_graphs)]

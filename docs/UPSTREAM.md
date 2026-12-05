@@ -389,3 +389,15 @@ Ambiguous or incomplete target-ID mappings fall back to the eager path. Measured
 behavior, validation and safety limits are recorded in
 [AMD deferred recovery](AMD-DEFERRED-RECOVERY.md) and the sanitized benchmark
 summary. The historical mainnet fixture gate remains open.
+
+## Phase 3E.3 split-plane compact records
+
+The compact layout is original project code derived from the already admitted
+Tromp/Swap endpoint/append structure: it adds 16-bit local and 32-bit opposite
+planes around the existing bucket index and shared trim/recovery semantics. No
+new upstream source, binary or dependency is imported. `src/opencl/kernels.cl`
+retains its admitted derivative notices and GPL-2.0-or-later alternative; host,
+CLI, test and harness changes are original GPL-3.0-or-later project work. The
+memory-saving path is opt-in and exact but slower than the accepted control, as
+recorded in [AMD compact edges](AMD-COMPACT-EDGES.md) and the sanitized receipt.
+The historical mainnet fixture gate remains open.

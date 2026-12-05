@@ -170,3 +170,10 @@ Phase 3C.5 profiles queue gaps, status/record transfer payloads and CPU recovery
 The opt-in [paired status pipeline](AMD-PIPELINE.md) retains all accepted control
 flags, reuses idle storage, and validates queued overflow/cancellation before
 publishing output. Kernel source and device allocations remain unchanged.
+
+Phase 3D.1 retains [power-of-two shard addressing](AMD-SHARD-INDEXING.md).
+Phase 3E.2 retains opt-in [deferred proof-edge recovery](AMD-DEFERRED-RECOVERY.md).
+Phase 3E.3 evaluated [split-plane 48-bit bucket records](AMD-COMPACT-EDGES.md):
+the layout is exact and saves 1.812 GiB but regresses complete-graph throughput
+29%, so it remains an opt-in experimental memory path while deferred recovery
+stays the accepted control. The historical mainnet fixture gate remains open.

@@ -45,8 +45,9 @@ private:
 
 struct Plan {
     unsigned edges, bits, buckets, shards, shard_buckets, capacity_a, capacity_b, capacity, slots;
-    unsigned target_capacity;
-    std::uint64_t a_bytes, b_bytes, target_bytes, device_bytes, host_bytes;
+    unsigned target_capacity, record_bytes;
+    bool compact;
+    std::uint64_t a_bytes, b_bytes, target_bytes, max_buffer_bytes, device_bytes, host_bytes;
 };
 Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& options) {
     if(graph.edge_bits<6 || graph.edge_bits>29 || !limits.work_steps ||
@@ -58,6 +59,11 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("shard indexing requires all accepted execution optimizations");
     if(options.deferred_recovery && !options.shard_indexing)
         throw std::invalid_argument("deferred recovery requires all accepted execution optimizations");
+    if(options.compact_edges && (!options.shard_indexing || options.trim_split_diagnostic))
+        throw std::invalid_argument("compact split-plane records require all accepted execution optimizations without the split diagnostic");
+    if(options.prototype_passes && (!options.batched || options.trim_split_diagnostic ||
+       options.prototype_passes>8))
+        throw std::invalid_argument("bounded prototype requires batched execution, at most eight passes and no split diagnostic");
     if(options.pipeline && !options.kernel_efficiency)
         throw std::invalid_argument("pipeline requires all accepted execution optimizations");
     if(options.diagnostic_late_bucket_capacity && (!options.pipeline || options.diagnostic_late_bucket_capacity>17408))
@@ -93,11 +99,20 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     if(options.trim_split_diagnostic && p.slots<1024)
         throw std::invalid_argument("diagnostic scratch too small");
     p.target_capacity=options.deferred_recovery ? solver::Graph::cycle_size*limits.max_solutions : 0;
-    p.a_bytes=8ULL*p.buckets*p.capacity_a;p.b_bytes=8ULL*p.buckets*p.capacity_b;
+    p.compact=options.compact_edges;
+    p.record_bytes=p.compact ? 6u : 8u;
+    p.a_bytes=std::uint64_t{p.record_bytes}*p.buckets*p.capacity_a;
+    p.b_bytes=std::uint64_t{p.record_bytes}*p.buckets*p.capacity_b;
     p.target_bytes=8ULL*p.target_capacity;
     // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records,
     // and the small deferred-recovery target-pair list.
     p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots+p.target_bytes;
+    // Largest single shard allocation, checked against CL_DEVICE_MAX_MEM_ALLOC_SIZE.
+    const auto compact_max=4ULL*p.shard_buckets*std::max(p.capacity_a,p.capacity_b);
+    p.max_buffer_bytes=std::max<std::uint64_t>({p.compact ? compact_max : p.a_bytes/p.shards,
+                                 p.compact ? compact_max : p.b_bytes/p.shards,
+                                 8ULL*p.capacity,4ULL*p.slots,12ULL*p.capacity,
+                                 8ULL*p.buckets,p.target_bytes});
     // Recovery records 12C + labels 8C + heads 8C + links 16C + visited 2C.
     p.host_bytes=46ULL*p.capacity+limits.max_solutions*sizeof(solver::Candidate);
     if(options.pipeline) p.host_bytes+=16; // two 8-byte host status snapshots
@@ -285,10 +300,12 @@ struct Resources {
     std::shared_ptr<CleanupStatus> cleanup=std::make_shared<CleanupStatus>();
     std::unique_ptr<Session> session;
     std::array<Buffer,4> a,b;
+    std::array<Buffer,4> a_local,a_other,b_local,b_other;
     Buffer ca,cb,status,tail,table,records,targets;
     cl_command_queue queue=nullptr;
     cl_program program=nullptr;
     cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
+    cl_kernel compact_generate=nullptr,compact_trim=nullptr,compact_gather=nullptr;
     cl_kernel classify=nullptr,filter=nullptr;
     unsigned pending=0,pending_bucket_groups=0,cached_count=0;
     bool queue_dirty=false;
@@ -341,19 +358,22 @@ struct Resources {
         reset_snapshots();
         for(unsigned i=0;i<event_count;++i) if(events[i].handle) record(clReleaseEvent(events[i].handle));
         event_count=0;
-        for(auto k:{generate,trim,gather,hash,recover,classify,filter}) if(k) record(clReleaseKernel(k));
-        generate=trim=gather=hash=recover=classify=filter=nullptr;
+        for(auto k:{generate,trim,gather,hash,recover,compact_generate,compact_trim,compact_gather,classify,filter})
+            if(k) record(clReleaseKernel(k));
+        generate=trim=gather=hash=recover=compact_generate=compact_trim=compact_gather=classify=filter=nullptr;
         if(program) record(clReleaseProgram(program));
         program=nullptr;
         if(queue) record(clReleaseCommandQueue(queue));
         queue=nullptr;
         // Release buffers before context. Failures remain observable by caller.
-        a={};b={};ca={};cb={};status={};tail={};table={};records={};targets={};session.reset();
+        a={};b={};a_local={};a_other={};b_local={};b_other={};
+        ca={};cb={};status={};tail={};table={};records={};targets={};session.reset();
     }
     static cl_mem mem(const Buffer& b) {return reinterpret_cast<cl_mem>(b.address());}
     cl_mem plane(const std::array<Buffer,4>& buffers,unsigned i) {
         return mem(buffers[i<p.shards ? i : 0]);
     }
+    const Buffer& snapshot_buffer() const noexcept {return p.compact ? b_other[0] : b[0];}
     void init(const Plan& next,const SolverOptions& opts,solver::Statistics& s,Control& control) {
         p=next;stats=&s;optimized=opts.batched;profiling=opts.profiling;
         auto driver=native_driver();
@@ -367,7 +387,7 @@ struct Resources {
             throw Error(ErrorCode::invalid_device,"Frontier Edition execution is prohibited");
         if(found->max_work_group_size<256 || found->local_mem_bytes<5120)
             throw Error(ErrorCode::invalid_device,"solver requires workgroups of 256 and 5 KiB LDS");
-        if(found->max_allocation_bytes && std::max(p.a_bytes,p.b_bytes)/p.shards>found->max_allocation_bytes)
+        if(found->max_allocation_bytes && p.max_buffer_bytes>found->max_allocation_bytes)
             throw Error(ErrorCode::memory_limit,"endpoint plane exceeds CL_DEVICE_MAX_MEM_ALLOC_SIZE");
         {Timer t{s.context_seconds};
             session=std::make_unique<Session>(driver,found->ordinal,
@@ -394,14 +414,26 @@ struct Resources {
                 std::string log(bytes,'\0');clGetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,bytes,log.data(),nullptr);
                 throw Error(ErrorCode::driver,"OpenCL kernel build: "+log,rc);
             }
-            const char* names[]={"generate","trim","gather","build_hash","recover","trim_classify","trim_filter"};
-            cl_kernel* kernels[]={&generate,&trim,&gather,&hash,&recover,&classify,&filter};
-            for(unsigned i=0;i<7;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
+            const char* names[]={"generate","trim","gather","build_hash","recover",
+                                 "compact_generate","compact_trim","compact_gather",
+                                 "trim_classify","trim_filter"};
+            cl_kernel* kernels[]={&generate,&trim,&gather,&hash,&recover,
+                                  &compact_generate,&compact_trim,&compact_gather,
+                                  &classify,&filter};
+            for(unsigned i=0;i<10;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
         }
         control.check();
         {Timer t{s.allocation_seconds};
             for(unsigned i=0;i<p.shards;++i) {
-                a[i]=session->allocate(p.a_bytes/p.shards);b[i]=session->allocate(p.b_bytes/p.shards);
+                if(p.compact) {
+                    a_local[i]=session->allocate(2ULL*p.shard_buckets*p.capacity_a);
+                    a_other[i]=session->allocate(4ULL*p.shard_buckets*p.capacity_a);
+                    b_local[i]=session->allocate(2ULL*p.shard_buckets*p.capacity_b);
+                    b_other[i]=session->allocate(4ULL*p.shard_buckets*p.capacity_b);
+                } else {
+                    a[i]=session->allocate(p.a_bytes/p.shards);
+                    b[i]=session->allocate(p.b_bytes/p.shards);
+                }
             }
             ca=session->allocate(4ULL*p.buckets);cb=session->allocate(4ULL*p.buckets);
             status=session->allocate(8);tail=session->allocate(8ULL*p.capacity);
@@ -502,9 +534,14 @@ struct Resources {
         unsigned mask=p.edges-1;
         if(recovery) args(kernel,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
                          mem(tail),mem(table),p.slots,mem(records),p.capacity,mem(status));
+        else if(p.compact) args(compact_generate,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
+                  plane(a_local,0),plane(a_local,1),plane(a_local,2),plane(a_local,3),
+                  plane(a_other,0),plane(a_other,1),plane(a_other,2),plane(a_other,3),
+                  mem(ca),p.capacity_a,p.bits,p.shard_buckets,mem(status));
         else args(kernel,keys[0],keys[1],keys[2],keys[3],mask,begin,count,
                   plane(a,0),plane(a,1),plane(a,2),plane(a,3),mem(ca),p.capacity_a,p.bits,p.shard_buckets,mem(status));
-        launch(kernel,count/64,recovery ? CommandKind::recovery : CommandKind::generation);
+        launch(p.compact && !recovery ? compact_generate : kernel,count/64,
+               recovery ? CommandKind::recovery : CommandKind::generation);
     }
     // Scan every generated edge once and retain only exact matches for the
     // small candidate endpoint-pair set. Returns all matches, including
@@ -562,7 +599,7 @@ struct Resources {
                 control.perform(count,[&] {
                     generated(generate,keys,first,count,false);
                     if(opts.pipeline) {
-                        snapshot_status(b[0]);
+                        snapshot_status(snapshot_buffer());
                         if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
                     } else if(opts.hash_batch) {check();control.check();} else batch(control);
                 });
@@ -570,14 +607,18 @@ struct Resources {
             }
             check();control.check();
         }
-        auto* src=&a;auto* dst=&b;auto* counts=&ca;auto* out_counts=&cb;
+        auto* src=&a;auto* dst=&b;
+        auto* src_local=&a_local;auto* src_other=&a_other;
+        auto* dst_local=&b_local;auto* dst_other=&b_other;
+        auto* counts=&ca;auto* out_counts=&cb;
         unsigned in_cap=p.capacity_a,out_cap=p.capacity_b,side=0,stable=0;
+        const unsigned pass_limit=opts.prototype_passes ? opts.prototype_passes : 2*opts.trim_rounds;
         {Timer t{s.trimming_seconds};
             Clock::time_point pair_start;double pair_kernel_start=0;
-            for(unsigned pass=0;pass<2*opts.trim_rounds;++pass) {
+            for(unsigned pass=0;pass<pass_limit;++pass) {
                 const auto pass_start=Clock::now();
                 const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
-                const bool deferred=opts.pipeline && pass>=8 && tail.size()>=16;
+                const bool deferred=!opts.prototype_passes && opts.pipeline && pass>=8 && tail.size()>=16;
                 if(deferred && !snapshot_count) {pair_start=pass_start;pair_kernel_start=kernel_start;}
                 if(pass==8 && opts.diagnostic_late_bucket_capacity)
                     out_cap=std::min(out_cap,opts.diagnostic_late_bucket_capacity);
@@ -599,6 +640,17 @@ struct Resources {
                                 plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
                                 mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(table),mem(status));
                             launch(filter,256ULL*groups,CommandKind::trim_filter);batch(control);
+                        } else if(p.compact) {
+                            args(compact_trim,
+                                 plane(*src_local,0),plane(*src_local,1),plane(*src_local,2),plane(*src_local,3),
+                                 plane(*src_other,0),plane(*src_other,1),plane(*src_other,2),plane(*src_other,3),
+                                 plane(*dst_local,0),plane(*dst_local,1),plane(*dst_local,2),plane(*dst_local,3),
+                                 plane(*dst_other,0),plane(*dst_other,1),plane(*dst_other,2),plane(*dst_other,3),
+                                 mem(*counts),mem(*out_counts),in_cap,out_cap,p.bits,side,first,p.shard_buckets,mem(status));
+                            launch(compact_trim,256ULL*groups,CommandKind::trimming);
+                            if(deferred) snapshot_status(tail);
+                            if(first==0 && opts.trim_dispatch_observer) opts.trim_dispatch_observer(pass);
+                            if(!deferred) batch(control);
                         } else {
                             args(trim,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
                                  plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
@@ -614,7 +666,8 @@ struct Resources {
                     // The next pass depends only on these in-order GPU buffers,
                     // not on CPU population/stability bookkeeping.
                     std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;
-                    if(snapshot_count<2 && pass+1<2*opts.trim_rounds) continue;
+                    std::swap(src_local,dst_local);std::swap(src_other,dst_other);
+                    if(snapshot_count<2 && pass+1<pass_limit) continue;
                     const auto completed=complete_snapshots();control.check();
                     // Consume every executed pass in order, even if an earlier
                     // snapshot reaches zero/stability. The queued pass is safe
@@ -631,17 +684,24 @@ struct Resources {
                     unsigned removed=check();control.check();
                     if(removed>live) throw Error(ErrorCode::driver,"OpenCL removed population mismatch");
                     live-=removed;stable=removed ? 0 : stable+1;
-                    std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;++s.trim_passes;
+                    std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1;
+                    std::swap(src_local,dst_local);std::swap(src_other,dst_other);++s.trim_passes;
                     if(profiling) profile.trim_passes.push_back({pass,live,
                         std::chrono::duration<double>(Clock::now()-pass_start).count(),
                         profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-kernel_start});
                 }
-                if(stable>=2 || !live) break;
+                if((!opts.prototype_passes && stable>=2) || !live) break;
             }
         }
         s.survivors=live;
-        if(live>p.capacity) throw Error(ErrorCode::overflow,"OpenCL survivor capacity exceeded; graph discarded");
         Execution execution;
+        if(opts.prototype_passes && !opts.survivor_observer) {
+            // Timing-only prototype: do not materialize a tail that is larger
+            // than the survivor capacity by design.
+            execution.finalized=true;
+            return execution;
+        }
+        if(live>p.capacity) throw Error(ErrorCode::overflow,"OpenCL survivor capacity exceeded; graph discarded");
         bool attempted_deferred=false;
         bool run_eager=true;
         fill(status,0,4,4);
@@ -649,13 +709,35 @@ struct Resources {
             {Timer t{s.recovery_seconds};
                 for(unsigned first=0;first<p.buckets;first+=bucket_chunk) {
                     control.perform(std::min(bucket_chunk,p.buckets-first),[&]{
-                        args(gather,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
-                             mem(*counts),in_cap,first,mem(tail),p.capacity,p.shard_buckets,mem(status));
-                        launch(gather,256ULL*std::min(bucket_chunk,p.buckets-first),CommandKind::gather);batch(control);
+                        if(p.compact) {
+                            args(compact_gather,
+                                 plane(*src_local,0),plane(*src_local,1),plane(*src_local,2),plane(*src_local,3),
+                                 plane(*src_other,0),plane(*src_other,1),plane(*src_other,2),plane(*src_other,3),
+                                 mem(*counts),in_cap,first,mem(tail),p.capacity,p.bits,side,p.shard_buckets,mem(status));
+                            launch(compact_gather,256ULL*std::min(bucket_chunk,p.buckets-first),CommandKind::gather);
+                        } else {
+                            args(gather,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                                 mem(*counts),in_cap,first,mem(tail),p.capacity,p.shard_buckets,mem(status));
+                            launch(gather,256ULL*std::min(bucket_chunk,p.buckets-first),CommandKind::gather);
+                        }
+                        batch(control);
                     });
                 }
                 if(check()!=live) throw Error(ErrorCode::driver,"OpenCL tail population mismatch");
                 control.check();
+            }
+            if(opts.prototype_passes) {
+                // Bounded prototype: stop after the requested trim passes and
+                // expose the exact gathered endpoint multiset when requested.
+                if(opts.survivor_observer) {
+                    std::vector<HostEdge> pairs(live);
+                    {Timer t{s.recovery_seconds};read(tail,pairs.data(),8ULL*live);}
+                    execution.records=std::make_unique<Survivor[]>(live);
+                    for(std::size_t i=0;i<pairs.size();++i)
+                        execution.records[i]={pairs[i].u,pairs[i].v,static_cast<std::uint32_t>(i)};
+                }
+                execution.finalized=true;
+                return execution;
             }
             if(opts.deferred_recovery) {
                 attempted_deferred=true;
@@ -754,7 +836,7 @@ struct Resources {
                         control.perform(count,[&] {
                             generated(recover,keys,first,count,true);
                             if(opts.pipeline) {
-                                snapshot_status(b[0]);
+                                snapshot_status(snapshot_buffer());
                                 if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
                             } else if(opts.hash_batch) {check();control.check();} else batch(control);
                         });
@@ -765,7 +847,7 @@ struct Resources {
             }
         } else {
             {Timer t{s.recovery_seconds};check();control.check();}
-            if(opts.deferred_recovery) execution.finalized=true;
+            if(opts.deferred_recovery || opts.prototype_passes) execution.finalized=true;
         }
         return execution;
     }
@@ -806,6 +888,9 @@ double OpenClSolver::release_resources() const {
 std::uint64_t OpenClSolver::memory_required(solver::Graph graph,const solver::Limits& limits) const {
     auto p=plan(graph,limits,configuration_->options);return p.device_bytes+p.host_bytes;
 }
+std::uint64_t OpenClSolver::device_memory_required(solver::Graph graph,const solver::Limits& limits) const {
+    auto p=plan(graph,limits,configuration_->options);return p.device_bytes;
+}
 solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& limits,std::stop_token stop) const {
     const auto p=plan(job.graph,limits,configuration_->options);
     if(job.pre_pow.size()>c29s::max_pre_pow_bytes) throw std::invalid_argument("pre_pow exceeds verifier bound");
@@ -821,7 +906,8 @@ solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& 
     auto& r=configuration_->resources;
     try {
         control.check();
-        if(r && (r->p.edges!=p.edges || r->p.capacity!=p.capacity || r->p.target_capacity!=p.target_capacity)) {
+        if(r && (r->p.edges!=p.edges || r->p.capacity!=p.capacity ||
+                 r->p.target_capacity!=p.target_capacity || r->p.compact!=p.compact)) {
             auto cleanup=r->cleanup;r.reset();
             if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL previous cleanup failed");
         }
@@ -842,6 +928,10 @@ solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& 
             if(configuration_->options.survivor_observer) {
                 control.check();configuration_->options.survivor_observer({execution.records.get(),static_cast<std::size_t>(result.statistics.survivors)});
             }
+        } else if(execution.records && configuration_->options.prototype_passes &&
+                  configuration_->options.survivor_observer) {
+            control.check();configuration_->options.survivor_observer(
+                {execution.records.get(),static_cast<std::size_t>(result.statistics.survivors)});
         }
         control.check();result.statistics.graphs_completed=1;
     } catch(const Halt& halt) {result.status=halt.status;}

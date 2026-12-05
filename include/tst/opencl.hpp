@@ -161,6 +161,8 @@ struct SolverOptions {
     bool trim_split_diagnostic = false; // first 8 passes only; reuse recovery scratch
     bool shard_indexing = false; // Phase 3D.1, power-of-two endpoint address arithmetic
     bool deferred_recovery = false; // Phase 3E.2, endpoint-only search and conditional targeted IDs
+    bool compact_edges = false; // Phase 3E.3, split-plane 48-bit bucket records
+    unsigned prototype_passes = 0; // test-only bounded trim-pass prototype; no CLI
     bool pipeline = false; // Phase 3C.5, two-entry device status checkpoints
     std::uint32_t diagnostic_late_bucket_capacity = 0; // test-only paired overflow injection; no CLI
     bool kernel_efficiency = false; // Phase 3C.4, one bounded full-pass trim dispatch
@@ -184,6 +186,7 @@ public:
     double release_resources() const;
     std::string_view name() const noexcept override { return "opencl-cuckaroo29s"; }
     std::uint64_t memory_required(solver::Graph, const solver::Limits&) const override;
+    std::uint64_t device_memory_required(solver::Graph, const solver::Limits&) const;
     solver::Result solve(const solver::Job&, const solver::Limits& = {}, std::stop_token = {}) const override;
 private:
     struct Configuration;

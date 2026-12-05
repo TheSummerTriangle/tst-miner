@@ -1,0 +1,483 @@
+{
+ "schema": "tst-opencl-compact-edges-summary-v1",
+ "phase": "3E.3",
+ "starting_checkpoint": "2cb6437",
+ "base_commit": "c48db01",
+ "branch": "phase3e/opencl-compact-edges",
+ "binary_sha256": "d8bb53bf8c9292854a5500d90dfdd2ef60058e90afcadb4ffe6fe8962d00355d",
+ "retained_mode": "opt-in --compact-edges experimental memory-saving path; accepted control unchanged",
+ "control_flags": [
+  "--batched",
+  "--early-trim",
+  "--hash-batch",
+  "--kernel-efficiency",
+  "--pipeline",
+  "--shard-indexing",
+  "--deferred-recovery"
+ ],
+ "optimized_flags": [
+  "--batched",
+  "--early-trim",
+  "--hash-batch",
+  "--kernel-efficiency",
+  "--pipeline",
+  "--shard-indexing",
+  "--deferred-recovery",
+  "--compact-edges"
+ ],
+ "architecture": {
+  "record": "uint16 bucket-local current-side endpoint plus uint32 full opposite endpoint",
+  "reconstruction": "full endpoint = (bucket << bits) | local; 14+29=43 bits stored in 48 without loss",
+  "planes": "separate naturally aligned uint16 local and uint32 opposite arrays per shard",
+  "capacities": "unchanged 17407 first-plane and 12287 second-plane records at 29 bits",
+  "checks": "unchanged atomic reservation, checked overflow, cancellation and persistent reuse"
+ },
+ "memory": {
+  "control_device_payload_bytes": 7791722504,
+  "compact_device_payload_bytes": 5845696520,
+  "saved_bytes": 1946025984,
+  "saved_gib": 1.812378,
+  "control_peak_vram_bytes": 7891910656,
+  "compact_peak_vram_bytes": 5945909248,
+  "host_payload_bytes": 12068368
+ },
+ "prototype": {
+  "reduced_exactness": [
+   {
+    "bits": 15,
+    "passes": 1,
+    "control_survivors": 20911,
+    "compact_survivors": 20911
+   },
+   {
+    "bits": 15,
+    "passes": 2,
+    "control_survivors": 9905,
+    "compact_survivors": 9905
+   },
+   {
+    "bits": 16,
+    "passes": 1,
+    "control_survivors": 41427,
+    "compact_survivors": 41427
+   },
+   {
+    "bits": 16,
+    "passes": 2,
+    "control_survivors": 19133,
+    "compact_survivors": 19133
+   }
+  ],
+  "full_single_pass": [
+   {
+    "pair": 1,
+    "order": "control/compact",
+    "survivors": 339360477,
+    "control_generation_s": 0.277333,
+    "compact_generation_s": 0.40326,
+    "control_trim_s": 0.126302,
+    "compact_trim_s": 0.20774
+   },
+   {
+    "pair": 2,
+    "order": "compact/control",
+    "survivors": 339360477,
+    "control_generation_s": 0.270369,
+    "compact_generation_s": 0.404806,
+    "control_trim_s": 0.125415,
+    "compact_trim_s": 0.210992
+   },
+   {
+    "pair": 3,
+    "order": "control/compact",
+    "survivors": 339360477,
+    "control_generation_s": 0.279334,
+    "compact_generation_s": 0.397233,
+    "control_trim_s": 0.126459,
+    "compact_trim_s": 0.206997
+   }
+  ],
+  "note": "first densest trim pass; exact survivor multiset equality at 15/16 bits and identical 339,360,477 survivors at 29 bits"
+ },
+ "paired_compare": {
+  "pairs": [
+   {
+    "pair": 1,
+    "order": [
+     "control",
+     "batched"
+    ],
+    "control_graphs_per_second": 1.17586951140858,
+    "compact_graphs_per_second": 0.8334618253647437,
+    "change_percent": -29.11953092768469
+   },
+   {
+    "pair": 2,
+    "order": [
+     "batched",
+     "control"
+    ],
+    "control_graphs_per_second": 1.1745312299045048,
+    "compact_graphs_per_second": 0.8306744827597665,
+    "change_percent": -29.276083801764518
+   },
+   {
+    "pair": 3,
+    "order": [
+     "control",
+     "batched"
+    ],
+    "control_graphs_per_second": 1.1690573890272271,
+    "compact_graphs_per_second": 0.8406317683992227,
+    "change_percent": -28.093199162898873
+   }
+  ],
+  "median_control_graphs_per_second": 1.1745312299045048,
+  "median_compact_graphs_per_second": 0.8334618253647437,
+  "median_paired_change_percent": -29.11953092768469,
+  "stage_medians": {
+   "41": {
+    "control": {
+     "generation_s": 0.280919,
+     "trimming_s": 0.428321,
+     "recovery_s": 0.14802,
+     "cpu_recovery_s": 0.081972,
+     "elapsed": 0.939102
+    },
+    "compact": {
+     "generation_s": 0.403118,
+     "trimming_s": 0.658078,
+     "recovery_s": 0.149946,
+     "cpu_recovery_s": 0.079946,
+     "elapsed": 1.28938
+    }
+   },
+   "42": {
+    "control": {
+     "generation_s": 0.251731,
+     "trimming_s": 0.426381,
+     "recovery_s": 0.007939,
+     "cpu_recovery_s": 0.079007,
+     "elapsed": 0.767746
+    },
+    "compact": {
+     "generation_s": 0.38119,
+     "trimming_s": 0.648272,
+     "recovery_s": 0.008316,
+     "cpu_recovery_s": 0.07669,
+     "elapsed": 1.116143
+    }
+   }
+  },
+  "warmup_nonces": [
+   40
+  ],
+  "measured_nonces": [
+   41,
+   42
+  ],
+  "event_profiling": false
+ },
+ "population": {
+  "nonce_start": 40,
+  "graphs": 32,
+  "chunk_graphs": 8,
+  "yield_equal": true,
+  "control": {
+   "valid": true,
+   "nonces": [
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71
+   ],
+   "completed": 32,
+   "solution_nonces": [
+    41,
+    43,
+    52
+   ],
+   "solution_free_graphs": 29,
+   "solution_bearing_graphs": 3,
+   "solution_free_mean_graph_s": 0.8089781034482758,
+   "solution_bearing_mean_graph_s": 0.9265883333333335,
+   "steady_graph_seconds": 25.282818,
+   "steady_graphs_per_second": 1.2261291443066196,
+   "mean_generation_s": 0.27401280645161286,
+   "mean_trimming_s": 0.42193919354838705,
+   "mean_recovery_s": 0.007384931034482759,
+   "mean_solution_recovery_s": 0.14847966666666665,
+   "mean_cpu_recovery_s": 0.07818887096774194,
+   "deferred_search_graphs": 32,
+   "endpoint_cycles": 3,
+   "targeted_recovery_graphs": 3,
+   "recovery_fallbacks": 0,
+   "no_sweep_graphs": 29,
+   "peak_vram_bytes": [
+    7889813504,
+    7891906560,
+    7891910656,
+    7891906560
+   ],
+   "mean_ppt_w": [
+    97.8,
+    97.08823529411765,
+    94.58823529411765,
+    96.52941176470588
+   ],
+   "sampled_energy_j": [
+    691.1636758750487,
+    661.910943772964,
+    649.315133413992,
+    662.1463100059123
+   ]
+  },
+  "compact": {
+   "valid": true,
+   "nonces": [
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71
+   ],
+   "completed": 32,
+   "solution_nonces": [
+    41,
+    43,
+    52
+   ],
+   "solution_free_graphs": 29,
+   "solution_bearing_graphs": 3,
+   "solution_free_mean_graph_s": 1.162821,
+   "solution_bearing_mean_graph_s": 1.2896636666666668,
+   "steady_graph_seconds": 36.27493,
+   "steady_graphs_per_second": 0.8545846952702597,
+   "mean_generation_s": 0.3996825161290322,
+   "mean_trimming_s": 0.6509525483870967,
+   "mean_recovery_s": 0.007826310344827586,
+   "mean_solution_recovery_s": 0.149532,
+   "mean_cpu_recovery_s": 0.07719635483870968,
+   "deferred_search_graphs": 32,
+   "endpoint_cycles": 3,
+   "targeted_recovery_graphs": 3,
+   "recovery_fallbacks": 0,
+   "no_sweep_graphs": 29,
+   "peak_vram_bytes": [
+    5945909248,
+    5945905152,
+    5945909248,
+    5945905152
+   ],
+   "mean_ppt_w": [
+    106.55102040816327,
+    106.70833333333333,
+    107.02127659574468,
+    107.0
+   ],
+   "sampled_energy_j": [
+    1056.160330290525,
+    1031.7072512654913,
+    1010.2712717835334,
+    1011.6058659798832
+   ]
+  }
+ },
+ "validation": {
+  "host_assertions": 44,
+  "reduced_compact_assertions": 134,
+  "reduced_compact_deferred_assertions": 180,
+  "reduced_control_deferred_assertions": 180,
+  "full_control_deferred_assertions": 53,
+  "full_compact_deferred_assertions": 53,
+  "full_control_capture_assertions": 51,
+  "full_compact_compare_assertions": 71,
+  "control_survivor_sha256": "67acc1002a7db94fa08f398205abe39bd027e8db0920157b8f6aafd1430f3177",
+  "compact_survivor_sha256": "67acc1002a7db94fa08f398205abe39bd027e8db0920157b8f6aafd1430f3177",
+  "full_survivors": 132054,
+  "proof_official_verification": true,
+  "solution_nonces": [
+   41,
+   43,
+   52
+  ],
+  "cancellation": {
+   "trim_latency_s": 0.211375,
+   "paired_trim_latency_s": 0.016733,
+   "maximum_batch_wait_s": 0.211335
+  },
+  "exact_endpoint_multiset": true,
+  "zero_endpoints_and_parallel_edges_preserved": true
+ },
+ "kernel_diagnostics": {
+  "control": {
+   "generation_device_s": 0.264092,
+   "trim_device_s": 0.352121,
+   "first_trim_device_s": 0.126551,
+   "recovery_device_s": 0.210224
+  },
+  "compact": {
+   "generation_device_s": 0.359922,
+   "trim_device_s": 0.585237,
+   "first_trim_device_s": 0.209273,
+   "recovery_device_s": 0.194473
+  }
+ },
+ "early_pass_profile_s": {
+  "control": [
+   0.126907,
+   0.048603,
+   0.025213,
+   0.015921,
+   0.010647,
+   0.008407,
+   0.005851,
+   0.005264
+  ],
+  "compact": [
+   0.20965,
+   0.073703,
+   0.041707,
+   0.028007,
+   0.019385,
+   0.015084,
+   0.011393,
+   0.009822
+  ],
+  "passes": [
+   "0",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7"
+  ]
+ },
+ "logical_trim_traffic": {
+  "control_bytes_per_source_edge": 21.06,
+  "compact_bytes_per_source_edge": 10.32,
+  "change_percent": -51.0,
+  "note": "analytic at 63.2% first-pass retention; physical transaction counts were not measured and first-pass device time regressed 65%, so the traffic-reduction hypothesis is falsified for this layout"
+ },
+ "thermal": {
+  "control_profile": {
+   "max_labelled_c": {
+    "edge": 29.0,
+    "junction": 38.0,
+    "mem": 32.0
+   },
+   "fan_rpm_range": [
+    2355,
+    2371
+   ],
+   "fan_pwm_range": [
+    102,
+    102
+   ],
+   "mean_ppt_w": 86.46666666666667,
+   "stop_reason": null
+  },
+  "compact_profile": {
+   "max_labelled_c": {
+    "edge": 30.0,
+    "junction": 38.0,
+    "mem": 33.0
+   },
+   "fan_rpm_range": [
+    2354,
+    2371
+   ],
+   "fan_pwm_range": [
+    102,
+    102
+   ],
+   "mean_ppt_w": 84.91428571428571,
+   "stop_reason": null
+  },
+  "population_control_max_labelled_c": {
+   "edge": 38.0,
+   "junction": 45.0,
+   "mem": 41.0
+  },
+  "population_compact_max_labelled_c": {
+   "edge": 45.0,
+   "junction": 53.0,
+   "mem": 48.0
+  },
+  "population_compact_fan_rpm_range": [
+   2357,
+   2737
+  ],
+  "population_compact_fan_pwm_range": [
+   102,
+   120
+  ],
+  "thermal_stops": 0,
+  "ppt_note": "PPT is the reported sensor label, not established board power; sampled windows include startup and teardown"
+ },
+ "decision": {
+  "status": "split-plane throughput hypothesis falsified",
+  "default": "unchanged accepted control: --batched --early-trim --hash-batch --kernel-efficiency --pipeline --shard-indexing --deferred-recovery",
+  "compact": "opt-in experimental memory-saving path; exact, 1.812 GiB smaller, but 28-30% slower and therefore not an accepted default optimization",
+  "memory_target_met": true,
+  "throughput_gate_met": false,
+  "reason": "split-plane appends issue two scattered stores per record and the compact trim kernel performs more memory instructions per source edge; exactness does not offset the measured device-time and complete-graph regression"
+ }
+}

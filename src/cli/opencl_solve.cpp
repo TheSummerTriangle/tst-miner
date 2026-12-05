@@ -26,7 +26,7 @@ void help() {
     std::cout << "Usage: tst-opencl-solve (--plan | --run) [--seed N] [--nonce N] [--edge-bits N]\n"
                  "  [--device N] --pci-bus DDDD:BB:DD.F [--memory-bytes N] [--work-steps N] [--max-solutions N]\n"
                  "  [--trim-rounds N] [--survivors N] [--timeout-ms N] [--allow-full-size]\n"
-                 "  [--graphs N] [--stop-after-proof] [--profile] [--batched] [--trim-split] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing]\n"
+                 "  [--graphs N] [--stop-after-proof] [--profile] [--batched] [--trim-split] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--compact-edges]\n"
                  "Defaults: seed/nonce/device 0, bits 10, memory 8388608, work 1000000,\n"
                  "  solutions 16, trim rounds 64, survivors 262144, timeout 5000 ms.\n"
                  "Explicit offline synthetic work only, 1..128 consecutive nonces, no network.\n"
@@ -37,6 +37,7 @@ void help() {
                  "--pipeline additionally requires --kernel-efficiency; pairs short status checkpoints.\n"
                  "--shard-indexing additionally requires --pipeline; strength-reduces shard addressing.\n"
                  "--deferred-recovery additionally requires --shard-indexing; searches endpoints before any ID sweep.\n"
+                 "--compact-edges additionally requires --shard-indexing; stores 48-bit split-plane bucket records.\n"
                  "Exit: 0 complete/plan, 1 backend error, 2 bad arguments, 3 bounded partial.\n";
 }
 }
@@ -47,12 +48,12 @@ int main(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool run = false, plan_only = false, full = false, stop_after_proof = false;
         std::string pci_bus;
-        bool profile=false,batched=false,split=false,early=false,hash_batch=false,efficiency=false,pipeline=false,indexing=false,deferred=false;
+        bool profile=false,batched=false,split=false,early=false,hash_batch=false,efficiency=false,pipeline=false,indexing=false,deferred=false,compact=false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
-            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch" || name=="--kernel-efficiency" || name=="--pipeline" || name=="--shard-indexing" || name=="--deferred-recovery") {
-                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : name=="--hash-batch" ? hash_batch : name=="--kernel-efficiency" ? efficiency : name=="--pipeline" ? pipeline : name=="--shard-indexing" ? indexing : deferred;
+            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch" || name=="--kernel-efficiency" || name=="--pipeline" || name=="--shard-indexing" || name=="--deferred-recovery" || name=="--compact-edges") {
+                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : name=="--hash-batch" ? hash_batch : name=="--kernel-efficiency" ? efficiency : name=="--pipeline" ? pipeline : name=="--shard-indexing" ? indexing : name=="--deferred-recovery" ? deferred : compact;
                 if(flag) throw std::invalid_argument("duplicate execution flag");
                 flag=true;continue;
             }
@@ -107,7 +108,7 @@ int main(int argc, char** argv) {
 
         opencl::SolverOptions opts;
         opts.ordinal = device;
-        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;opts.kernel_efficiency=efficiency;opts.pipeline=pipeline;opts.shard_indexing=indexing;opts.deferred_recovery=deferred;
+        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;opts.kernel_efficiency=efficiency;opts.pipeline=pipeline;opts.shard_indexing=indexing;opts.deferred_recovery=deferred;opts.compact_edges=compact;
         opencl::ExecutionProfile execution;
         opts.profile_observer=[&](const auto& p){execution=p;};
         opts.pci_bus_id = pci_bus;
@@ -123,7 +124,10 @@ int main(int argc, char** argv) {
             try {
                 opencl::OpenClSolver solver(opts);
                 const auto required = solver.memory_required(graph, limits);
+                const auto device = solver.device_memory_required(graph, limits);
                 std::cout << "plan edge_bits=" << edge_bits << " memory_required=" << required
+                          << " device_payload_bytes=" << device
+                          << " host_payload_bytes=" << required-device
                           << " budget=" << memory_bytes
                           << " fits=" << (required <= memory_bytes ? "yes" : "no") << '\n';
             } catch (const opencl::Error& e) {
@@ -177,7 +181,7 @@ int main(int argc, char** argv) {
                       << " allocation_s=" << s.allocation_seconds
                       << " initialization_s=" << s.initialization_seconds
                       << " synchronizations=" << s.synchronizations
-                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred
+                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred << " compact_edges=" << compact
                       << " kernel_dispatches=" << execution.kernel_dispatches
                       << " finish_calls=" << execution.finish_calls
                       << " blocking_reads=" << execution.blocking_reads
@@ -193,7 +197,7 @@ int main(int argc, char** argv) {
 
             if(profile) {
                 static constexpr const char* names[]={"generate","trim","gather","hash","recover","fill","read","trim_classify","trim_filter","status_copy","write"};
-                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred
+                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred << " compact_edges=" << compact
                           << " kernel_dispatches=" << execution.kernel_dispatches
                           << " fill_commands=" << execution.fill_commands
                           << " blocking_reads=" << execution.blocking_reads

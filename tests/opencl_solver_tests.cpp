@@ -18,7 +18,7 @@
 
 namespace {
 unsigned checks = 0;
-bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false,deferred_mode=false;
+bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false,deferred_mode=false,compact_mode=false,probe_mode=false;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
@@ -66,6 +66,25 @@ void host_only() {
           opencl::OpenClSolver(pipe).memory_required({29},{})+32ULL*16*8,"deferred target-pair memory budget");
     auto bad_deferred=pipe;bad_deferred.deferred_recovery=true;
     invalid([&] { (void)opencl::OpenClSolver(bad_deferred).memory_required({29},{}); });
+    auto full_flags=deferred;
+    auto compact_flags=full_flags;compact_flags.compact_edges=true;
+    solver::Limits full_limits{8ULL*1024*1024*1024,1ULL<<40,64};
+    const auto control_device=opencl::OpenClSolver(full_flags).device_memory_required({29},full_limits);
+    const auto compact_device=opencl::OpenClSolver(compact_flags).device_memory_required({29},full_limits);
+    check(control_device-compact_device==2ULL*32768*(17407ULL+12287ULL),
+          "split-plane records must save two bytes per bucket slot");
+    check(control_device==7791722504ULL && compact_device==5845696520ULL,
+          "29-bit split-plane payload boundary");
+    auto bad_compact=pipe;bad_compact.compact_edges=true;
+    invalid([&] { (void)opencl::OpenClSolver(bad_compact).memory_required({29},{}); });
+    auto bad_compact_split=compact_flags;bad_compact_split.trim_split_diagnostic=true;bad_compact_split.profiling=true;
+    invalid([&] { (void)opencl::OpenClSolver(bad_compact_split).memory_required({29},{}); });
+    auto bad_probe=pipe;bad_probe.batched=false;bad_probe.prototype_passes=1;
+    invalid([&] { (void)opencl::OpenClSolver(bad_probe).memory_required({29},{}); });
+    auto probe_flags=full_flags;probe_flags.prototype_passes=1;
+    check(opencl::OpenClSolver(probe_flags).memory_required({29},full_limits)==
+          opencl::OpenClSolver(full_flags).memory_required({29},full_limits),
+          "bounded prototype must not change the planned payload");
     const auto small = gpu.memory_required({10}, {});
     const auto full = gpu.memory_required({29}, {});
     opencl::SolverOptions optimized;optimized.batched=true;optimized.profiling=true;optimized.early_trim=true;
@@ -178,7 +197,7 @@ void native_reduced(const std::string& pci) {
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
     for (unsigned bits : {10u, 12u}) {
         std::vector<opencl::Survivor> observed;
-        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
+        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
             observed.assign(records.begin(), records.end());
         };
@@ -220,14 +239,14 @@ void native_reduced(const std::string& pci) {
         check(bounded.status == solver::Status::work_limit && bounded.candidates.empty(), "native work bound");
         check(gpu.release_resources() >= 0, "native resource release");
     }
-    opencl::SolverOptions tiny; tiny.batched=batched_mode;tiny.early_trim=early_mode;tiny.hash_batch=hash_batch_mode;tiny.kernel_efficiency=efficiency_mode;tiny.pipeline=pipeline_mode;tiny.shard_indexing=indexing_mode;tiny.profiling=profile_mode;tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
+    opencl::SolverOptions tiny; tiny.batched=batched_mode;tiny.early_trim=early_mode;tiny.hash_batch=hash_batch_mode;tiny.kernel_efficiency=efficiency_mode;tiny.pipeline=pipeline_mode;tiny.shard_indexing=indexing_mode;tiny.compact_edges=compact_mode;tiny.profiling=profile_mode;tiny.pci_bus_id = pci; tiny.trim_rounds = 1; tiny.survivor_capacity = 1;
     opencl::OpenClSolver overflowing(tiny);
     bool rejected = false;
     try { (void)bounded_solve(overflowing, solver::synthetic_job(0, 18, {10}), limits); }
     catch (const opencl::Error& error) { rejected = error.code() == opencl::ErrorCode::overflow; }
     check(rejected, "survivor overflow must invalidate the graph");
     opencl::SolverOptions small_buckets;small_buckets.pci_bus_id=pci;
-    small_buckets.batched=batched_mode;small_buckets.early_trim=early_mode;small_buckets.hash_batch=hash_batch_mode;small_buckets.kernel_efficiency=efficiency_mode;small_buckets.pipeline=pipeline_mode;small_buckets.shard_indexing=indexing_mode;
+    small_buckets.batched=batched_mode;small_buckets.early_trim=early_mode;small_buckets.hash_batch=hash_batch_mode;small_buckets.kernel_efficiency=efficiency_mode;small_buckets.pipeline=pipeline_mode;small_buckets.shard_indexing=indexing_mode;small_buckets.compact_edges=compact_mode;
     small_buckets.diagnostic_bucket_capacity=64;
     opencl::OpenClSolver bucket_overflow(small_buckets);
     rejected=false;
@@ -241,7 +260,7 @@ void native_shards_and_cancellation(const std::string& pci) {
     const solver::Limits limits{64ULL * 1024 * 1024, 20'000'000, 64};
     // 15/16 bits cross two/four shards; 17 bits also uses two buckets per shard.
     for (unsigned bits : {15u, 16u, 17u}) {
-        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
+        opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.profiling=profile_mode;options.pci_bus_id = pci; options.trim_rounds = 8;
         options.chunk_edges = 64;
         std::vector<opencl::Survivor> observed;
         options.survivor_observer = [&](std::span<const opencl::Survivor> records) {
@@ -291,7 +310,7 @@ void native_pipeline_limits(const std::string& pci) {
     const auto job=solver::synthetic_job(0,3,{15});
     const auto expected=cpu_survivors(job,16);
     for(bool recording:{false,true}) {
-        opencl::SolverOptions opts;opts.pci_bus_id=pci;opts.batched=opts.early_trim=opts.hash_batch=opts.kernel_efficiency=opts.pipeline=true;opts.shard_indexing=indexing_mode;
+        opencl::SolverOptions opts;opts.pci_bus_id=pci;opts.batched=opts.early_trim=opts.hash_batch=opts.kernel_efficiency=opts.pipeline=true;opts.shard_indexing=indexing_mode;opts.compact_edges=compact_mode;
         opts.chunk_edges=64;opts.trim_rounds=8;opts.profiling=recording;
         opencl::ExecutionProfile execution;std::vector<opencl::Survivor> observed;
         bool cancelling=false;unsigned cancel_pass=8;std::stop_source cancel;
@@ -325,7 +344,7 @@ void native_pipeline_limits(const std::string& pci) {
         check(gpu.release_resources()>=0,"pipeline work-limit resource cleanup");
     }
     opencl::SolverOptions fault;fault.pci_bus_id=pci;
-    fault.batched=fault.early_trim=fault.hash_batch=fault.kernel_efficiency=fault.pipeline=true;fault.shard_indexing=indexing_mode;
+    fault.batched=fault.early_trim=fault.hash_batch=fault.kernel_efficiency=fault.pipeline=true;fault.shard_indexing=indexing_mode;fault.compact_edges=compact_mode;
     fault.trim_rounds=8;fault.diagnostic_late_bucket_capacity=1;
     bool pass8=false,pass9=false,published=false;
     fault.trim_dispatch_observer=[&](unsigned p) {pass8|=p==8;pass9|=p==9;};
@@ -355,7 +374,7 @@ void native_deferred(const std::string& pci) {
     const solver::Limits limits{64ULL*1024*1024,20'000'000,64};
     for(unsigned bits:{10u,12u}) {
         opencl::SolverOptions base;base.batched=base.early_trim=base.hash_batch=base.kernel_efficiency=base.pipeline=base.shard_indexing=true;
-        base.pci_bus_id=pci;base.trim_rounds=8;
+        base.compact_edges=compact_mode;base.pci_bus_id=pci;base.trim_rounds=8;
         auto control_options=base;auto deferred_options=base;deferred_options.deferred_recovery=true;
         opencl::OpenClSolver control(control_options),deferred(deferred_options);
         for(const auto seed:{0ULL,7ULL}) {
@@ -418,7 +437,7 @@ void native_deferred(const std::string& pci) {
 void native_deferred_full(const std::string& pci,const Fixture& positive) {
     using namespace tst;
     opencl::SolverOptions options;options.batched=options.early_trim=options.hash_batch=options.kernel_efficiency=options.pipeline=options.shard_indexing=true;
-    options.deferred_recovery=true;options.pci_bus_id=pci;
+    options.deferred_recovery=true;options.compact_edges=compact_mode;options.pci_bus_id=pci;
     opencl::OpenClSolver gpu(options);
     const solver::Limits limits{8ULL*1024*1024*1024,1ULL<<40,64};
     const auto positive_job=solver::synthetic_job(0,41,{29});
@@ -446,9 +465,139 @@ void native_deferred_full(const std::string& pci,const Fixture& positive) {
     check(gpu.release_resources()>=0,"deferred full cleanup");
 }
 
+void native_compact_prototype(const std::string& pci) {
+    using namespace tst;
+    // Exact single/two-pass multiset parity at 15/16 bits (two/four shards).
+    const solver::Limits reduced_limits{512ULL*1024*1024,1ULL<<40,64};
+    for(unsigned bits:{15u,16u}) {
+        for(unsigned passes:{1u,2u}) {
+            opencl::SolverOptions base;
+            base.batched=base.early_trim=base.hash_batch=base.kernel_efficiency=base.pipeline=base.shard_indexing=true;
+            base.pci_bus_id=pci;base.trim_rounds=8;base.prototype_passes=passes;
+            auto control_options=base,compact_options=base;
+            compact_options.compact_edges=true;
+            std::vector<opencl::Survivor> control_records,compact_records;
+            control_options.survivor_observer=[&](std::span<const opencl::Survivor> r) {
+                control_records.assign(r.begin(),r.end());
+            };
+            compact_options.survivor_observer=[&](std::span<const opencl::Survivor> r) {
+                compact_records.assign(r.begin(),r.end());
+            };
+            opencl::OpenClSolver control(control_options),compact(compact_options);
+            const auto job=solver::synthetic_job(0,3,{bits});
+            const auto c=control.solve(job,reduced_limits);
+            const auto k=compact.solve(job,reduced_limits);
+            check(c.status==solver::Status::complete && k.status==solver::Status::complete,
+                  "compact prototype did not complete");
+            check(c.statistics.trim_passes==passes && k.statistics.trim_passes==passes,
+                  "compact prototype pass accounting");
+            check(c.statistics.edges_generated==(1ULL<<bits) && k.statistics.edges_generated==(1ULL<<bits),
+                  "compact prototype generation accounting");
+            check(c.statistics.survivors==k.statistics.survivors,
+                  "compact prototype survivor count mismatch");
+            check(control_records.size()==c.statistics.survivors &&
+                  compact_records.size()==k.statistics.survivors,
+                  "compact prototype observer population mismatch");
+            const auto by_pair=[](auto& records) {
+                std::sort(records.begin(),records.end(),[](const auto& a,const auto& b) {
+                    return a.u!=b.u ? a.u<b.u : a.v<b.v;
+                });
+            };
+            by_pair(control_records);by_pair(compact_records);
+            check(control_records.size()==compact_records.size() &&
+                  std::equal(control_records.begin(),control_records.end(),compact_records.begin(),
+                             [](const auto& a,const auto& b) {return a.u==b.u && a.v==b.v;}),
+                  "compact prototype survivor multiset differs from control");
+            auto expected=cpu_survivors(job,passes);
+            by_pair(expected);
+            check(expected.size()==compact_records.size() &&
+                  std::equal(expected.begin(),expected.end(),compact_records.begin(),
+                             [](const auto& a,const auto& b) {return a.u==b.u && a.v==b.v;}),
+                  "compact prototype survivor multiset differs from CPU reference");
+            std::cout<<std::fixed<<std::setprecision(6)
+                     <<"compact_prototype_reduced bits="<<bits<<" passes="<<passes
+                     <<" control_survivors="<<c.statistics.survivors
+                     <<" compact_survivors="<<k.statistics.survivors
+                     <<" control_generation_s="<<c.statistics.generation_seconds
+                     <<" compact_generation_s="<<k.statistics.generation_seconds
+                     <<" control_trim_s="<<c.statistics.trimming_seconds
+                     <<" compact_trim_s="<<k.statistics.trimming_seconds<<'\n';
+            check(control.release_resources()>=0 && compact.release_resources()>=0,
+                  "compact prototype cleanup");
+        }
+    }
+    // Bounded full-size single-pass timing. No observer: the tail is not read
+    // back, so this measures generation plus the densest filter/rebucket pass.
+    // One controlled pair exposes split-store cost independently of clocks.
+    // Reallocating the same multi-GiB footprint in one process is driver-cached,
+    // so alternation across modes is measured by the external paired harness.
+    {
+        opencl::SolverOptions base;
+        base.batched=base.early_trim=base.hash_batch=base.kernel_efficiency=base.pipeline=base.shard_indexing=true;
+        base.pci_bus_id=pci;base.trim_rounds=8;base.prototype_passes=1;
+        auto control_options=base,compact_options=base;
+        compact_options.compact_edges=true;
+        const solver::Limits limits{8ULL*1024*1024*1024,1ULL<<40,64};
+        const auto job=solver::synthetic_job(0,41,{29});
+        struct Arm {double generation,trimming;std::uint64_t survivors,payload;};
+        std::array<Arm,2> arms{};
+        std::array<std::vector<double>,2> generations,trimmings;
+        for(unsigned pair=0;pair<1;++pair) {
+            const bool compact_first=false;
+            for(unsigned slot=0;slot<2;++slot) {
+                const bool compact=(slot==0)!=compact_first;
+                for(unsigned attempt=0;;++attempt) {
+                    try {
+                        opencl::OpenClSolver gpu(compact ? compact_options : control_options);
+                        const auto result=gpu.solve(job,limits);
+                        check(result.status==solver::Status::complete &&
+                              result.statistics.trim_passes==1 &&
+                              result.statistics.survivors>0 &&
+                              result.statistics.survivors<(1ULL<<29),
+                              "full-size compact prototype incomplete");
+                        auto& arm=arms[compact ? 1 : 0];
+                        arm={result.statistics.generation_seconds,result.statistics.trimming_seconds,
+                             result.statistics.survivors,result.statistics.device_payload_bytes};
+                        generations[compact ? 1 : 0].push_back(arm.generation);
+                        trimmings[compact ? 1 : 0].push_back(arm.trimming);
+                        check(gpu.release_resources()>=0,"full-size compact prototype cleanup");
+                        break;
+                    } catch(const opencl::Error& error) {
+                        if(error.code()!=opencl::ErrorCode::memory_limit || attempt>=20) throw;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    }
+                }
+            }
+            check(arms[0].survivors==arms[1].survivors,
+                  "full-size compact prototype survivor mismatch");
+            std::cout<<std::fixed<<std::setprecision(6)
+                     <<"compact_prototype_full pair="<<pair+1
+                     <<" order="<<(compact_first ? "compact/control" : "control/compact")
+                     <<" survivors="<<arms[0].survivors
+                     <<" control_generation_s="<<arms[0].generation
+                     <<" compact_generation_s="<<arms[1].generation
+                     <<" control_trim_s="<<arms[0].trimming
+                     <<" compact_trim_s="<<arms[1].trimming<<'\n';
+        }
+        const auto central=[](std::vector<double> values) {
+            std::sort(values.begin(),values.end());
+            const auto middle=values.size()/2;
+            return values.size()%2 ? values[middle] : (values[middle-1]+values[middle])/2;
+        };
+        std::cout<<std::fixed<<std::setprecision(6)
+                 <<"compact_prototype_full_summary"
+                 <<" control_generation_s="<<central(generations[0])
+                 <<" compact_generation_s="<<central(generations[1])
+                 <<" control_trim_s="<<central(trimmings[0])
+                 <<" compact_trim_s="<<central(trimmings[1])
+                 <<" control_device_payload="<<arms[0].payload
+                 <<" compact_device_payload="<<arms[1].payload<<'\n';
+    }
+}
+
 void native_full(const std::string& pci, const Fixture& positive) {
     using namespace tst;
-    opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
+    opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
     opencl::OpenClSolver gpu(options);
     const auto job = solver::synthetic_job(0, 41, {29});
     check(job.pre_pow == positive.pre_pow && job.nonce == positive.nonce, "full fixture identity");
@@ -485,7 +634,7 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
     }
     const bool batched=!compare.empty();
     {
-        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=true;
+        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.profiling=true;
         opencl::ExecutionProfile profile;
         bool cancel_first_trim=false;unsigned cancel_target=0;
         std::stop_source trim_cancellation;
@@ -586,6 +735,8 @@ int main(int argc, char** argv) {
             }
             else if(arg=="--shard-indexing" && !indexing_mode) indexing_mode=true;
             else if(arg=="--deferred-recovery" && !deferred_mode) deferred_mode=true;
+            else if(arg=="--compact-edges" && !compact_mode) compact_mode=true;
+            else if(arg=="--compact-probe" && !probe_mode) probe_mode=true;
             else if(arg=="--pipeline" && !pipeline_mode) pipeline_mode=true;
             else if(arg=="--kernel-efficiency" && !efficiency_mode) efficiency_mode=true;
             else if(arg=="--hash-batch" && !hash_batch_mode) hash_batch_mode=true;
@@ -594,15 +745,16 @@ int main(int argc, char** argv) {
             else if(arg=="--profile" && !profile_mode) profile_mode=true;
             else if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
             else if (arg == "--full" && !full) full = true;
-            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
+            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--compact-edges] [--compact-probe] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
         }
         if(compare && (capture_file.empty()==compare_file.empty())) throw std::invalid_argument("select one survivor file mode");
-        if ((full || compare) && pci.empty()) throw std::invalid_argument("--full requires --native PCI-BDF");
+        if ((full || compare || probe_mode) && pci.empty()) throw std::invalid_argument("native modes require --native PCI-BDF");
         host_only();
         const auto positive = fixture();
-        if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); native_pipeline_limits(pci); if(deferred_mode) native_deferred(pci); }
-        if (full) { if(deferred_mode) native_deferred_full(pci,positive); else native_full(pci, positive); }
-        if(compare) compare_full(pci,positive,capture_file,compare_file);
+        if(probe_mode) { native_compact_prototype(pci); }
+        else if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); native_pipeline_limits(pci); if(deferred_mode) native_deferred(pci); }
+        if (!probe_mode && full) { if(deferred_mode) native_deferred_full(pci,positive); else native_full(pci, positive); }
+        if(!probe_mode && compare) compare_full(pci,positive,capture_file,compare_file);
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n'; return 1;
     }
