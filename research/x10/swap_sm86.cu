@@ -44,9 +44,18 @@ void check_cuda(cudaError_t status) {
 }
 
 FastSolver open_fast_solver(bool profile) {
+    // The SM 8.6 build's 64-register cap lets two 512-thread seed blocks
+    // fit in the SM register file. SeedA still covers the full nonce domain.
+    constexpr u32 seed_threads = 512;
+    constexpr u32 seed_edges_per_block = seed_threads * EDGE_BLOCK_SIZE;
+    static_assert(NEDGES % seed_edges_per_block == 0);
+
     SolverParams params{};
     fill_default_params(&params);
     params.mutate_nonce = false;
+    params.genablocks = NEDGES / seed_edges_per_block;
+    params.genatpb = seed_threads;
+    params.genbtpb = seed_threads;
     FastSolver solver(create_solver_ctx(&params), destroy_solver_ctx);
     if (!solver || !solver->trimmer.initsuccess || !solver->recoverIndexes)
         throw std::runtime_error("unable to allocate standalone workspace");

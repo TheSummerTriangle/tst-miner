@@ -19,8 +19,8 @@ set(tst_include "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 set(swap_cuda_object "${CMAKE_CURRENT_BINARY_DIR}/swap_sm86.obj")
 add_custom_command(OUTPUT "${swap_cuda_object}"
     COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" -c -O3 -std=c++20 -arch=sm_86 --default-stream per-thread
-        -DXBITS=7 -DIDXSHIFT=9 -DPROOFSIZE=32 -DGRAPH_UNION_SKIP=1 -DRECOVERY_SMALL_OUTPUT=1 -DSEEDA_REHASH=1
-        -maxrregcount=96 -Xptxas -flcm=cg -Xcompiler /MD,/EHsc,/wd4244,/wd4267,/wd4334,/wd4018
+        -DXBITS=7 -DIDXSHIFT=9 -DPROOFSIZE=32 -DGRAPH_UNION_SKIP=1 -DRECOVERY_SMALL_OUTPUT=1 -DSEEDA_CHECKPOINT=16
+        -maxrregcount=64 -Xptxas -flcm=cg -Xcompiler /MD,/EHsc,/wd4244,/wd4267,/wd4334,/wd4018
         "-I${X10_TARI_SOURCE}" "-I${X10_TARI_SOURCE}/compat" "-I${ref}/cuckaroo" "-I${ref}/crypto" "-I${tst_include}"
         "${CMAKE_CURRENT_SOURCE_DIR}/swap_sm86.cu" -o "${swap_cuda_object}"
     DEPENDS swap_sm86.cu tail_pipeline.hpp "${X10_TARI_SOURCE}/x10_cycle_search.hpp"
