@@ -89,25 +89,8 @@ __global__ void tst_v2_trim_warp(const Edge* src,Edge* dst,const unsigned* src_c
     unsigned n=b<buckets?src_counts[b]:0;
     if(n>in_cap) { if(!l) atomicExch(error,1u); n=0; }
     if(n) { // warp-uniform
-        unsigned words=(1u<<bits)/32,mask=(1u<<bits)-1;
-        // Phase 2G.3 tiny-bucket path: a bucket of at most 32 edges fits one
-        // edge per lane, so the exact degree>=2 classification is a single
-        // warp match on side endpoints. This removes the shared-state clear,
-        // the shared bitmap atomics and the second global read that the
-        // two-plane path costs per bucket; popc(peers) counts every occurrence
-        // of this lane's endpoint in the bucket, which is the same predicate
-        // as the seen/degree-planes. The checked v2_append is unchanged.
-        if(n<=32) {
-            Edge e{};
-            unsigned node=~0u; // lanes >= n never append and cannot collide
-            if(l<n) { e=src[static_cast<unsigned long long>(b)*in_cap+l]; node=endpoint(e,side)&mask; }
-            const unsigned peers=__match_any_sync(0xffffffffu,node);
-            if(l<n) {
-                if(__popc(peers)>=2) v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
-                else ++dead;
-            }
-        } else {
         unsigned* state=planes[threadIdx.x>>5];
+        unsigned words=(1u<<bits)/32,mask=(1u<<bits)-1;
         for(unsigned j=l;j<2*words;j+=32) state[j]=0;
         __syncwarp();
         for(unsigned j=l;j<n;j+=32) {
@@ -122,7 +105,6 @@ __global__ void tst_v2_trim_warp(const Edge* src,Edge* dst,const unsigned* src_c
             if((state[words+(node>>5)]>>(node&31))&1)
                 v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
             else ++dead;
-        }
         }
     }
     for(unsigned d=16;d;d/=2) dead+=__shfl_down_sync(0xffffffffu,dead,d);
