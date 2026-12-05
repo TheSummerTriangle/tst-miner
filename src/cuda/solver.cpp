@@ -554,8 +554,15 @@ TailOutcome CudaSolver::take_pending_tail() const {
     if (!lock.owns_lock()) throw Error(ErrorCode::invalid_request,"CUDA solver is already executing");
     auto& slot = configuration_->tail;
     std::unique_lock slot_lock(slot.mutex);
-    if (!slot.searching && slot.outcomes.empty()) return {};
-    slot.done.wait(slot_lock, [&slot] { return !slot.searching && !slot.outcomes.empty(); });
+    if (slot.outcomes.empty() && !slot.searching) return {};
+    // Harvest the oldest completed outcome as soon as one exists. A searching
+    // worker is the *next* graph's tail (park joins the previous one before
+    // spawning it), so waiting for !searching here would needlessly serialize
+    // the harvest behind the current graph and destroy the overlap. Only block
+    // when nothing has completed yet and a worker is still running (or about to
+    // run) — e.g. a cancellation drain of the in-flight tail.
+    slot.done.wait(slot_lock, [&slot] { return !slot.outcomes.empty() || !slot.searching; });
+    if (slot.outcomes.empty()) return {};
     auto state = std::move(slot.outcomes.front());
     slot.outcomes.pop_front();
     slot_lock.unlock();
