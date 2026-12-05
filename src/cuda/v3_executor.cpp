@@ -84,6 +84,7 @@ public:
             sync(); // drain before releasing the coarse region
             checked(cuMemFree(static_cast<CUdeviceptr>(coarse_)),"V3 coarse free");coarse_=0;
             if(!b_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&b_),p_.alive_bytes),"V3 trim buffer alloc");
+            dst_=b_; // begin_graph captured b_ before it existed on the first graph
         }
     }
     // The following methods are byte-identical copies of the accepted V2
