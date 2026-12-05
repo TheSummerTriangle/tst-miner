@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 #include "tst_cuda_ptx.hpp"
@@ -71,17 +73,25 @@ public:
     // trim buffer. All of this stays inside the solver's generation window.
     void generate(const c29s::Keys& keys,unsigned begin,unsigned count) override {
         range(begin,count); keys_=keys;unsigned mask=p_.edges-1;
+        const bool stage_times=std::getenv("TST_V3_STAGE_TIMES")!=nullptr;
+        const auto t_alloc0=Clock::now();
         if(!coarse_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&coarse_),p_.coarse_bytes),"V3 coarse alloc");
         void* args[]={&keys_[0],&keys_[1],&keys_[2],&keys_[3],&mask,&begin,&count,
                       &coarse_,&coarse_counts_,&p_.coarse_capacity,&coarse_row_shift_,&p_.coarse_rows,
                       &p_.coarse_cols,&error_};
         launch(seed_a_,(count/64+255)/256,args);
+        if(stage_times) { sync(); stage_a_+=std::chrono::duration<double>(Clock::now()-t_alloc0).count(); }
         if(begin+count==p_.edges) {
             void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&src_,&in_counts_,
                            &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
                            &p_.coarse_cols,&seed_splits_,&error_};
             launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);
             sync(); // drain before releasing the coarse region
+            if(stage_times) {
+                stage_b_+=std::chrono::duration<double>(Clock::now()-t_alloc0).count()-stage_a_;
+                std::fprintf(stderr,"v3 stages: seed_a %.6f s, seed_b %.6f s (graph done)\n",stage_a_,stage_b_);
+                stage_a_=stage_b_=0;
+            }
             checked(cuMemFree(static_cast<CUdeviceptr>(coarse_)),"V3 coarse free");coarse_=0;
             if(!b_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&b_),p_.alive_bytes),"V3 trim buffer alloc");
             dst_=b_; // begin_graph captured b_ before it existed on the first graph
@@ -289,6 +299,7 @@ private:
     Address coarse_=0,coarse_counts_=0,b_=0;
     unsigned coarse_row_shift_=0;
     unsigned seed_splits_=32; // seed_b blocks per coarse group
+    double stage_a_=0,stage_b_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
     c29s::Keys keys_{};ExecutionTimings timings_{};
