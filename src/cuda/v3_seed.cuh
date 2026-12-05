@@ -3,10 +3,12 @@
 // Two-level staged seeding adapted from the SeedA/SeedB structure of Tromp's
 // Cuckaroo mean.cu, (c) 2018-2020 Jiri Vadura (photon) and John Tromp.
 // GPL-2.0-or-later alternative selected; see third_party/README.md.
-// Divergences from upstream, all fail-closed: magazine or group overflow sets
-// a sticky error and discards the graph instead of clamping and losing
-// records; final drains reserve exactly the records they copy (no zero
-// padding, no overcounted populations, no null-record skipping); zero
+// Divergences from upstream, all preserving exact multisets: a magazine that
+// cannot hold a round's burst sends the excess records directly to their
+// destination with an individual reservation instead of clamping and losing
+// them; true group or destination capacity overflow still sets a sticky error
+// and discards the graph; final drains reserve exactly the records they copy
+// (no zero padding, no overcounted populations, no null-record skipping); zero
 // endpoints are ordinary records. The flusher lane computes all flush
 // parameters and broadcasts them, so coalescing never depends on lanes
 // independently reading shared state that the flusher mutates.
@@ -61,7 +63,12 @@ __global__ void tst_v3_seed_a(unsigned long long k0, unsigned long long k1,
             row = e.u >> row_shift;
             slot = atomicAdd(magc + row, 1u);
             if (slot < V3_MAG_A) mags[row][slot] = e;
-            else { atomicExch(error, 1u); slot = 0xffffffffu; }
+            else {
+                // Burst beyond the magazine: direct reservation, same group.
+                const unsigned ticket = atomicAdd(coarse_counts + static_cast<unsigned long long>(row) * cols + col, 1u);
+                if (static_cast<unsigned long long>(ticket) + 1 > coarse_cap) atomicExch(error, 1u);
+                else coarse[static_cast<unsigned long long>(row * cols + col) * coarse_cap + ticket] = e;
+            }
         }
         __syncthreads();
         // The lane that claimed the flush threshold leads the drain; it alone
@@ -145,7 +152,12 @@ __global__ void tst_v3_seed_b(const Edge* coarse, const unsigned* coarse_counts,
             else {
                 slot = atomicAdd(magc + m, 1u);
                 if (slot < V3_MAG_B) mags[m][slot] = e;
-                else { atomicExch(error, 1u); slot = 0xffffffffu; }
+                else {
+                    // Burst beyond the magazine: direct reservation, same bucket.
+                    const unsigned ticket = atomicAdd(fine_counts + base + m, 1u);
+                    if (static_cast<unsigned long long>(ticket) + 1 > fine_cap) atomicExch(error, 1u);
+                    else fine[static_cast<unsigned long long>(base + m) * fine_cap + ticket] = e;
+                }
             }
         }
         __syncthreads();
