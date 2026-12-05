@@ -35,5 +35,8 @@ data, not board power.
 [phase3e4-opencl-generation-decomposition.json](phase3e4-opencl-generation-decomposition.json)
 retains the Phase 3E.4 generation decomposition. Atomic reservation is 3.03% of
 generation and 0.66% of a complete graph, so hierarchical staged generation and
-atomic-reservation optimisation are recorded as no-go. The probe did not modify
-the solver or kernels.
+atomic-reservation optimisation are recorded as no-go. The receipt also records
+the GCN5 LDS/locality/extra-pass envelope: exact-bucket staging cannot coalesce,
+a 64-group coarse stage needs a rebucket pass with a 0.164194 s store-only lower
+bound (9.3x the 10% target), and a second full edge copy does not fit the 8 GiB
+budget. The probe did not modify the solver or kernels.

@@ -46,20 +46,44 @@
     "caveat": "hash+store and plain+store use a different slot formula than the production append and are reported only for separation, not as an additive model of the fused kernel."
   },
   "raw_medians_s": {
-    "generate": {"median": 0.177098, "min": 0.176924, "max": 0.179864},
-    "hash": {"median": 0.088050, "min": 0.087808, "max": 0.088532},
-    "hash_atomic": {"median": 0.093410, "min": 0.093115, "max": 0.093665},
-    "hash_store": {"median": 0.231199, "min": 0.231139, "max": 0.231271},
-    "plain_atomic": {"median": 0.027015, "min": 0.026996, "max": 0.027167},
-    "plain_store": {"median": 0.164194, "min": 0.164126, "max": 0.164370}
+    "generate": {
+      "median": 0.177098,
+      "min": 0.176924,
+      "max": 0.179864
+    },
+    "hash": {
+      "median": 0.08805,
+      "min": 0.087808,
+      "max": 0.088532
+    },
+    "hash_atomic": {
+      "median": 0.09341,
+      "min": 0.093115,
+      "max": 0.093665
+    },
+    "hash_store": {
+      "median": 0.231199,
+      "min": 0.231139,
+      "max": 0.231271
+    },
+    "plain_atomic": {
+      "median": 0.027015,
+      "min": 0.026996,
+      "max": 0.027167
+    },
+    "plain_store": {
+      "median": 0.164194,
+      "min": 0.164126,
+      "max": 0.16437
+    }
   },
   "derived": {
-    "atomic_delta_s": 0.005360,
+    "atomic_delta_s": 0.00536,
     "atomic_fraction_of_hash": 0.060875,
     "atomic_fraction_of_generate": 0.030266,
     "append_delta_s": 0.089048,
     "append_fraction_of_generate": 0.502817,
-    "extra_full_hash_stage_s": 0.088050,
+    "extra_full_hash_stage_s": 0.08805,
     "extra_hash_stage_vs_atomic_budget": 16.427,
     "complete_graph_context": {
       "mean_solution_free_graph_s": 0.808978,
@@ -93,6 +117,55 @@
     ],
     "reason": "Measured atomic headroom is 3.03% of generation and 0.66% of a complete graph, below the credible-gain threshold; a staged scheme's minimum extra hash stage alone exceeds the entire atomic budget by 16.4x.",
     "retained_default": "unchanged accepted control: --batched --early-trim --hash-batch --kernel-efficiency --pipeline --shard-indexing --deferred-recovery",
-    "next": "Phase 3F.1 investigates exact graph-reduction and cycle-search alternatives, prioritising elimination of redundant full-edge traffic over atomic rewrites."
-  }
+    "next": "Phase 3F.1 investigates exact graph-reduction and cycle-search alternatives, prioritising elimination of redundant full-edge traffic over atomic rewrites.",
+    "gcn5_envelope": "confirmed by the Phase 3E.4 feasibility analysis; see docs/AMD-GENERATION-DECOMPOSITION.md"
+  },
+  "gcn5_staging_feasibility": {
+    "local_mem_bytes_per_cu": 65536,
+    "control_generate_resources": {
+      "vgpr": 94,
+      "sgpr": 88,
+      "private_bytes": 528,
+      "lds_bytes": 0
+    },
+    "max_wave64_per_simd_by_vgpr": 2,
+    "max_wave64_per_cu_by_vgpr": 8,
+    "workgroup_edges": 16384,
+    "exact_buckets": 32768,
+    "mean_edges_per_bucket_per_workgroup": 0.5,
+    "expected_duplicate_pairs_per_wave64": 0.0615,
+    "wave_grouped_atomic_reduction_fraction": 0.00096,
+    "wave_grouped_saving_fraction_of_generation": 2.9e-05,
+    "bounded_exact_bucket_stage": {
+      "edges": 2048,
+      "edge_bytes": 16384,
+      "metadata_bytes_estimate": 24576,
+      "workgroups_resident_per_cu": 1,
+      "wave64s_per_cu": 4,
+      "unique_destinations": 1984,
+      "unique_fraction": 0.969,
+      "coalescing_opportunity": "negligible; almost every staged edge is the only edge for its exact bucket"
+    },
+    "coarse_stage_64_groups": {
+      "counter_bytes": 256,
+      "edge_bytes": 16384,
+      "flush_runs": 64,
+      "requires_exact_rebucket_or_trim_redesign": true,
+      "rebucket_store_only_lower_bound_s": 0.164194,
+      "ten_percent_generation_target_s": 0.01771,
+      "lower_bound_vs_target": 9.27
+    },
+    "extra_full_edge_copy_bytes": 4294967296,
+    "reported_vram_bytes": 8573157376,
+    "accepted_device_payload_bytes": 7791722504,
+    "enforced_reserve_bytes": 536870912,
+    "remaining_headroom_bytes": 244563960,
+    "extra_full_edge_copy_fits": false,
+    "compact_memory_path_bytes": 5845696520,
+    "compact_memory_path_throughput_change_percent": -29.12,
+    "decision": "no-go: no bounded single-pass LDS design reaches the 10% generation gate with the exact 14-bit bucket layout and 8 GiB budget; a two-level trim/layout redesign is a separate phase",
+    "staged_prototype_implemented": false,
+    "reason": "exact-bucket staging cannot coalesce; coarse staging requires a rebucket pass whose store-only lower bound is 9.3x the target; a second full edge copy does not fit the enforced VRAM budget"
+  },
+  "feasibility_note": "The GCN5 LDS/locality/extra-pass envelope in gcn5_staging_feasibility confirms the no-go and explains why no bounded single-pass staged prototype was implemented."
 }

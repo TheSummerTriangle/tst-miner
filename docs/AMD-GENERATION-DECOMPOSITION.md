@@ -48,14 +48,115 @@ separate cost sources rather than forming an additive model.
   atomic budget is **0.66%** of throughput; against trim device time (0.408728 s)
   it is **1.31%**.
 
-A hierarchical staged scheme must add at least one extra full hash/stage pass
-over 2^29 edges. That pass alone costs 0.088050 s — **16.4×** the entire atomic
-budget — before any staging, capacity or bookkeeping overhead. A perfect removal
-of atomic reservations cannot repay it.
+A two-level staged scheme that reproduces the current exact bucket layout after a
+coarse source-partitioned pass must add at least one extra full-edge pass. If that
+pass re-hashes, it costs 0.088050 s — **16.4×** the entire atomic budget; if it
+reads and rebuckets stored edges, its store-only lower bound is 0.164194 s (see
+the GCN5 challenge below). A perfect removal of atomic reservations cannot repay
+either pass.
+
+## GCN5 staging challenge
+
+The decomposition above removes atomic reservation as a credible target, but a
+source-partitioned staged seed could in principle avoid re-hashing and attack the
+50.3% store path instead. The following envelope checks whether any bounded
+single-pass LDS design can reach the 10% generation gate without a trim-layout
+redesign.
+
+### Occupancy is not the decisive blocker
+
+The control generate kernel uses 94 VGPR, 88 SGPR, 528 private bytes/thread and
+no LDS (Phase 3E.1 static resources). With 256 VGPRs per SIMD, that permits at
+most two wave64s per SIMD (eight per CU). Vega 10 exposes 64 KiB LDS per CU.
+
+| Per-workgroup LDS budget | Workgroups resident by LDS | Wave64s | Binding limit |
+| ---: | ---: | ---: | --- |
+| 16 KiB | 4 | 16 | 8 waves by VGPR |
+| 32 KiB | 2 | 8 | 8 waves by both |
+
+Unlike the NVIDIA V3 experience, a bounded 16–32 KiB LDS stage does not by itself
+reduce the VGPR-limited occupancy. The AMD failure mode is destination locality,
+not merely LDS capacity or barriers.
+
+### Exact-bucket staging cannot coalesce
+
+A workgroup hashes 16,384 edges. Across 32,768 exact buckets the mean is 0.5
+edges per bucket per workgroup; within a wave64 the expected duplicate pairs are
+`C(64,2)/32768 = 0.0615`, so wave-native grouped reservations can remove at most
+0.096% of atomics — about 0.003% of generation. Grouping all 16,384 workgroup
+edges would need a 32K-entry histogram (128 KiB of counters alone) plus edge
+storage, exceeding LDS.
+
+A 16 KiB stage holds 2,048 edges; a 4,096-entry exact-bucket hash table needs
+roughly 24 KiB of metadata, so 40 KiB/workgroup admits one workgroup per CU and
+halves the VGPR-limited occupancy. More importantly, ~1,984 of those 2,048
+destinations are unique, so flushing still writes almost every edge to a
+different bucket: no run coalescing and no store-sector reduction.
+
+### Coarse staging forces an extra pass
+
+A 64-group coarse stage fits (256 bytes of counters plus 16 KiB of edges) and
+would flush 64 coalesced runs. But trimming consumes 14-bit bucket-local planes
+and 4 KiB of degree state per exact bucket. A coarse group of 512 buckets cannot
+be consumed without either:
+
+- an exact rebucket pass over all 2^29 edges, whose store-only lower bound is the
+  measured `plain+store` 0.164194 s; a real pass also reads the staged edges and
+  performs checked reservations, so it is larger; or
+- replacing the trim layout with a two-level group design (Concept 1), which is a
+  different capacity/trim architecture, not a bounded generation experiment.
+
+The rebucket lower bound is **9.3×** the entire 0.0177 s 10% generation target and
+is larger than the 0.088050 s hash stage. Even making the staged generation store
+free would not repay it.
+
+### Other alternatives screened
+
+- **Atomic-free counting sort / prefix sum.** Needs one full hash+histogram pass
+  (0.093410 s measured) and a second full-edge placement pass; the pair is already
+  larger than the production generation kernel before any staging overhead.
+- **Persist hashes or edges between passes.** A full 8-byte edge copy is 4.29 GB
+  written and read again; it does not fit the remaining VRAM and adds more traffic
+  than it removes.
+- **Software-pipeline hash and store.** The 64-output block needs the final output
+  before the XOR correction and appends, so overlap needs either a second hash
+  pass or doubled private scratch. The no-scratch final-table variant was already
+  measured at +2.63% complete-graph throughput in Phase 3E.1 and rejected; a
+  doubled 528-byte private array risks the same fallback class as NVIDIA V3.
+- **Larger workgroups or more blocks per workitem.** Destination locality is
+  unchanged; the store sectors and total edge traffic are unchanged.
+
+### The 8 GiB budget forbids a second edge copy
+
+The accepted device payload is 7,791,722,504 bytes. Against the target's reported
+8,573,157,376 bytes, after the enforced 512 MiB reserve only **244,563,960 bytes**
+remain. A full linear edge copy (4,294,967,296 bytes) cannot coexist with the
+current endpoint planes. Coarse slabs would have to replace, not accompany, the
+existing layout, again requiring the trim redesign. The 1.812 GiB compact-edge
+path is available, but it already costs 29% complete-graph throughput and cannot
+fund a staging rewrite.
+
+### NVIDIA V3 lessons applied
+
+- Block barriers: GCN5 can use 16–32 KiB/workgroup without losing the current
+  VGPR-limited occupancy, so this alone is not fatal; the extra rebucket pass is.
+- Lower atomic counts: measured atomics are 3.03% of generation. Grouped
+  reservations cannot yield 10% even if every atomic were removed.
+- Extra allocations: a second full edge copy does not fit the 8 GiB budget, and
+  system-memory fallback is prohibited by the existing memory policy.
+
+### Conclusion
+
+No bounded single-pass LDS staged generation has a credible path to the 10%
+generation gate while preserving the exact 14-bit bucket layout and 8 GiB budget.
+A staged prototype was therefore not implemented. The only credible version is a
+two-level trim/layout redesign (Concept 1), which belongs to a separate phase
+with its own capacity, trim and correctness gates.
 
 ## Decision
 
-- **No-go** for hierarchical staged generation.
+- **No-go** for hierarchical staged generation, confirmed by the GCN5
+  occupancy/locality/extra-pass envelope above.
 - **No-go** for atomic-reservation optimisation.
 - Keep the accepted control: `--batched --early-trim --hash-batch
   --kernel-efficiency --pipeline --shard-indexing --deferred-recovery`.

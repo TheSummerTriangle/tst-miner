@@ -64,49 +64,37 @@
 
 ## Current checkpoint
 
-Phase 3E.3 complete on phase3e/opencl-compact-edges from 2cb6437 plus the
-fan-readback correction c48db01. The accepted control is the Phase 3E.2 deferred
-solver: --batched --early-trim --hash-batch --kernel-efficiency --pipeline
---shard-indexing --deferred-recovery. It measured 1.174531 graphs/s median in
-three matched pairs and 1.226129 graphs/s in a 32-nonce population.
+Phase 3E.4 complete on phase3e/opencl-staged-generation from d4fc962. The
+accepted control is unchanged: --batched --early-trim --hash-batch
+--kernel-efficiency --pipeline --shard-indexing --deferred-recovery, with the
+Phase 3E.2/3E.3 results (1.174531 graphs/s paired median, 1.226129 graphs/s in
+the 32-nonce population). Opt-in --compact-edges remains an experimental
+memory-saving path (1.812 GiB saved, about 29% slower); it is not a default.
 
-Opt-in --compact-edges stores split-plane 48-bit bucket records: a uint16
-bucket-local current-side endpoint plus a uint32 full opposite endpoint. The
-bucket index reconstructs the full endpoint exactly. Capacities, checked atomic
-overflow, cancellation, resource reuse, zero endpoints, parallel edges,
-bipartite identity and the eager/deferred recovery paths are unchanged. Device
-payload falls 7,791,722,504 -> 5,845,696,520 bytes, saving 1,946,025,984 bytes
-(1.812 GiB); sampled peak VRAM fell 7,891,910,656 -> 5,945,909,248 bytes.
+A bounded standalone generation-decomposition probe on the dedicated Vega 64
+measured production generation at 0.177098 s: hash 0.088050 s (49.7%), atomic
+reservation +0.005360 s (3.03%), and the scattered append/store path 0.089048 s
+(50.3%). The probe used one warm-up plus seven measured alternating passes and
+did not modify the solver, kernels or capacities.
 
-The bounded first-pass prototype preserved exact survivor multisets at 15/16 bits
-and identical 339,360,477 full-size survivors, but generation rose 36% and the
-first trim pass 65%. The complete compact solver is exact but regressed median
-throughput 1.174531 -> 0.833462 graphs/s (-29.12%) with every paired change
-negative (-29.12%, -29.28%, -28.09%). It is retained only as an opt-in
-experimental memory path, not an accepted default optimization.
+Hierarchical staged generation and atomic-reservation optimisation are a
+confirmed no-go. Wave64 grouping can remove at most about 0.003% of generation
+because 32,768 exact buckets make duplicate destinations rare. A 16 KiB exact
+stage cannot coalesce (about 97% of staged edges are unique to their bucket),
+and a 40 KiB exact hash stage halves the VGPR-limited occupancy. A 64-group
+coarse stage is feasible but requires an exact rebucket pass or a two-level trim
+redesign; the store-only rebucket lower bound is 0.164194 s, 9.3x the 0.0177 s
+10% generation target. A second full edge copy (4.295 GB) does not fit the
+244,563,960 bytes remaining after the accepted 7,791,722,504-byte payload and
+512 MiB reserve. No staged-generation prototype was implemented because no
+bounded design had a credible path to the 10% gate while preserving the exact
+14-bit bucket layout and 8 GiB budget.
 
-Correctness passed 44 host and 48 disabled CLI assertions; 134 reduced compact,
-180 reduced compact+deferred and 180 reduced control-deferred assertions; 53
-full control-deferred, 53 full compact-deferred, 51 full control capture and 71
-full compact comparison assertions. All 132,054 nonce-41 survivors match control
-SHA-256 67acc1002a7db94fa08f398205abe39bd027e8db0920157b8f6aafd1430f3177;
-the known 32-edge proof passed official Swap verification. A 32-nonce population
-(40-71) found solutions at 41, 43 and 52 with equal yield. Trim cancellation
-returned in 0.211375 s and paired cancellation in 0.016733 s.
+The compact-edge split-plane path remains preserved and opt-in; the accepted
+solver, kernels, capacities and default flags are unchanged. No hardware tuning,
+live mining, Frontier execution, NVIDIA change, main merge or infrastructure
+change was made. Deneb remained network-isolated. The historical mainnet fixture
+gate remains OPEN.
 
-The independent fan controller's strict PWM-readback equality was diagnosed:
-Vega10 reports correct writes up to two counts lower, causing ten firmware-mode
-restarts between 05:35 and 05:44 UTC. The correction accepts three counts,
-forces 100% while unconfirmed, restores firmware mode after five mismatches and
-bounds restarts. Installed hashes match the repository; no mismatch exit or
-thermal stop occurred afterwards. The 32-nonce compact arm exercised PWM
-102-120 (40-47%), fan 2357-2737 rpm and at most 45/53/48 C edge/junction/memory.
-Thresholds were not changed; VRAM returned to 8,355,840 bytes.
-
-No hardware tuning, live mining, Frontier execution, NVIDIA change, main merge
-or infrastructure change was made. Deneb remained network-isolated. Historical
-mainnet fixture gate remains OPEN.
-
-See docs/AMD-COMPACT-EDGES.md, docs/AMD-FAN-CONTROL.md and the phase3e3
-benchmark receipts. Commit, push and stop. Further optimization or benchmarking
-requires a new assignment.
+See docs/AMD-GENERATION-DECOMPOSITION.md and the phase3e4 receipt. Commit, push
+and stop. Further optimization or benchmarking requires a new assignment.

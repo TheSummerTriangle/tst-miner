@@ -176,4 +176,8 @@ Phase 3E.2 retains opt-in [deferred proof-edge recovery](AMD-DEFERRED-RECOVERY.m
 Phase 3E.3 evaluated [split-plane 48-bit bucket records](AMD-COMPACT-EDGES.md):
 the layout is exact and saves 1.812 GiB but regresses complete-graph throughput
 29%, so it remains an opt-in experimental memory path while deferred recovery
-stays the accepted control. The historical mainnet fixture gate remains open.
+stays the accepted control. Phase 3E.4 measured the [generation decomposition](AMD-GENERATION-DECOMPOSITION.md)
+and recorded hierarchical LDS staged generation and atomic-reservation
+optimisation as no-go: atomics are 3.03% of generation, exact-bucket staging
+cannot coalesce, and a coarse rebucket pass costs at least 0.164194 s, 9.3x the
+10% target. The historical mainnet fixture gate remains open.
