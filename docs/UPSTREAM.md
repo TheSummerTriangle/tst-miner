@@ -359,3 +359,7 @@ X10.3 applies [`x10-async.patch`](../research/x10/x10-async.patch) after
 the two X10.2 patches. It refactors the same `mean_c29.cu` host search
 into `x10_cycle_search.hpp` under the same GPL-2.0-or-later alternative.
 The extracted source retains Tromp/Vadura attribution.
+
+X10.4 activates the admitted `seeda_checkpoint.h` template and the pinned
+`mean_c29.cu` SeedA checkpoint entry point with C16 on SM 8.6. These files
+retain their GPL-2.0-or-later notices. [X10.4 results](X10-AMPERE.md)

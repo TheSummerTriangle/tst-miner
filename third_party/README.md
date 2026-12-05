@@ -199,3 +199,6 @@ is admitted.
 [`x10-async.patch`](../research/x10/x10-async.patch) uses the same pin and
 extracts the bounded CPU search from `mean_c29.cu` into
 `x10_cycle_search.hpp` with the same GPL-2.0-or-later terms and attribution.
+
+X10.4 uses the pinned `seeda_checkpoint.h` in its SM 8.6 build under the
+same GPL-2.0-or-later terms. [X10.4 source and measurements](../docs/X10-AMPERE.md)
