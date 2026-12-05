@@ -177,3 +177,15 @@ identical to the two-pass `generate_block` pattern already adapted from the
 admitted Tromp `SeedA` baseline. No new upstream file, binary, PTX or algorithm
 is introduced. The existing GPL-2.0-or-later election, attribution notices and
 all capacity/overflow/correctness gates are unchanged.
+
+### X10.1 standalone NVIDIA research
+
+The research builds use standalone source only. See the per-file decision in
+[upstream research](../docs/UPSTREAM.md#x101-standalone-nvidia-solver-source).
+TARI's GPL-3.0-or-later driver and Tari wrapper are compatible with the project's
+GPLv3 terms. For the Tromp-derived kernels, graph, compressor and inherited
+headers, select the explicit GPL-2.0-or-later alternative and retain TARI's
+third-party notice, Tromp's original license, and the inherited copyright lines.
+The three BLAKE2 files retain their original notices under the CC0 option. This
+admission is scoped to the listed standalone source and does not include any
+pool/controller, protocol, release binaries, or runtime packages.

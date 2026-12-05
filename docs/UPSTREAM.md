@@ -311,3 +311,38 @@ directed Cuckarood semantics and 42-edge recovery cannot replace Swap's rotation
 
 [Architecture and measured feasibility receipt](CUDA-V2.md) records the selected
 Tromp-derived endpoint pipeline, memory/bandwidth bounds and actual outcome.
+
+### X10.1 standalone NVIDIA solver source
+
+Source pins for the standalone CUDA evaluation are
+[`ket4min-susan/TARI.Miner@5c46f20dcc85ecd60a3e4187773373504f3e2ed3`](https://github.com/ket4min-susan/TARI.Miner/tree/5c46f20dcc85ecd60a3e4187773373504f3e2ed3)
+and
+[`JustAResearcher/TARI.Miner@ae4446853edd191b01221be12b26f46854ba979c`](https://github.com/JustAResearcher/TARI.Miner/tree/ae4446853edd191b01221be12b26f46854ba979c).
+Both ship GPLv3 root text and a third-party notice tracing their reference
+dependencies to `tromp/cuckoo@eb76b451673c0b62f8b6b5bbfc71269d129b01e3`.
+
+| Files | Provenance and decision |
+| --- | --- |
+| `mean_c29.cu`, `graph.hpp`, `compress.hpp` | Each has a GPL-2.0-or-later marker. The forks' third-party notices identify the inherited Tromp/Vadura CUDA trimmer and Tromp host graph and compressor. Use the GPL alternative and preserve attribution. |
+| `seeda_checkpoint.h` (extended only) | Fork-authored in `a35a24f`, GPL-2.0-or-later marker. Suitable for standalone reuse. |
+| `tari_c29_solver.cu`, `tari_c29.cpp`, `tari_c29.h` | Explicit GPL-3.0-or-later. The wrapper also names its Tromp-derived SipHash/cycle code, covered by the GPL alternative. Suitable for standalone use. |
+| `gpu_compat.h` (extended only), `compat/unistd.h`, `tari_miner_reliability.h`, `tari_miner_stats.h` | Fork-authored, each explicitly GPL-3.0-or-later. Admit the CUDA build dependency and compiler shim. |
+| `tari_miner_pipeline.h`, `tari_miner_worker.h`, `version.h` | No file header. Fork-authored in `9bd7250`, `531722a`, and `9f08ae1` respectively in extended-fork history. The corresponding project GPLv3 distribution covers them. |
+| `build_solver.bat`, `build_flags/read_arch_flags.bat`, `build_flags/sm_86.flags` | Project build sources under the fork's GPLv3 distribution. The flags loader and per-arch files occur in the extended fork. Other arch flags and sweep/benchmark docs are evidence only. |
+| `third_party/cuckoo/src/cuckaroo/cuckaroo.hpp`, `bitmap.hpp`; `third_party/cuckoo/src/crypto/siphash.hpp`, `portable_endian.h`, `siphash.cuh` | Listed as vendored by both forks' notices. Verified against the pinned source tree. Extended `siphash.cuh` includes the documented HIP portability change, with the CUDA path selected here. Use Tromp's GPL-2.0-or-later alternative. |
+| `third_party/cuckoo/src/crypto/blake2.h`, `blake2-impl.h`, `blake2b-ref.c` | Samuel Neves reference files, byte-identical to pinned vendor source. Their headers offer CC0, OpenSSL or Apache-2.0. Select CC0. |
+| `blake2b.h` (top level) | Separate fork-authored RFC 7693 implementation from `9f08ae1`, GPL-3.0-or-later marker. Required by the native Tari wrapper. The Swap adapter uses TST's existing consensus dependency. |
+
+Additional pinned trees inspected:
+
+| Tree | File-level decision |
+| --- | --- |
+| [MoneroOcean/mo-miner](https://github.com/MoneroOcean/mo-miner/tree/07c80669d989d9212d5136266cafe19dabf6b438) | `sycl/c29/c29.cpp` names MoneroOcean GPLv3 and explicitly identifies Jiri Photon Vadura/John Tromp and the SwapReferenceMiner/OpenCL lineage. `cycle.h` and `blake2b.cpp` carry MoneroOcean GPLv3 notices, and the latter depends on the separate RandomX BLAKE2 sources. The unmarked `search.inc`, `seed.inc`, `state.inc` and `trim.inc` were split from the parent C29 implementation in `31a8662` and inherit its mixed provenance. Hold reuse of this composite implementation pending a source-level mapping of its inherited sections and dependencies. |
+| [swap-dev/SwapReferenceMiner](https://github.com/swap-dev/SwapReferenceMiner/tree/bb215d694d45a4312e5420b2acae0c020429f8d7) | Both `src/Cudacka*/kernel.cu` files and `src/OclSolver/kernel.cl` explicitly name FAIR MINING and Vadura/Tromp. No blanket GPLv3 conclusion for those files. `src/CudaSolver/Program.cs` and `CycleFinder.cs` were examined for the scheduling and cycle search model only. Existing embedded PTX and controller are excluded. |
+| [tromp/cuckoo](https://github.com/tromp/cuckoo/tree/558528250f981e900e9d1b1d3fd87a741a54e6e5) | `src/cuckaroo/mean.cu`, `graph.hpp`, `compress.hpp`, and its Cuckaroo and crypto dependencies are the already-reviewed lineage for the TARI CUDA stack. Elect the GPL-2.0-or-later alternative for those files. Keep CC0 for the independently licensed BLAKE2 reference files. |
+
+The standalone Swap adaptation ships a patch for the pinned extended
+`mean_c29.cu` and a TST driver. The driver reuses TST's existing consensus
+sources and the source tree's normal CUDA build dependencies. Apply the patch
+to the pinned source with its GPL and third-party notices intact. No upstream
+binary, pool code, vendor archive, or toolchain is distributed on this branch.

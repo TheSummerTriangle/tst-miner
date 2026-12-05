@@ -1,0 +1,409 @@
+diff --git a/mean_c29.cu b/mean_c29.cu
+index 9a0ad98..2204be2 100644
+--- a/mean_c29.cu
++++ b/mean_c29.cu
+@@ -198,7 +198,18 @@ const u32 ROW_EDGES_B = EDGES_B * NY;
+ #endif
+ 
+ __constant__ uint2 recoveredges[PROOFSIZE];
+-__constant__ uint2 e0 = {0,0};
++// X10 runs a single slot, so one sticky error word covers all trim launches.
++__device__ unsigned x10_trim_fault;
++
++enum X10Fault : unsigned {
++  X10_SEEDA_SHARED = 1u, X10_SEEDA_BUCKET = 2u,
++  X10_SEEDB_SHARED = 4u, X10_SEEDB_BUCKET = 8u,
++  X10_ROUND_BUCKET = 16u, X10_TAIL_CAPACITY = 32u
++};
++
++__device__ void x10_flag_trim_fault(X10Fault fault) {
++  atomicOr(&x10_trim_fault, fault);
++}
+ 
+ __device__ u64 dipblock(const siphash_keys &keys, const word_t edge, u64 *buf) {
+   diphash_state<> shs(keys);
+@@ -223,25 +234,32 @@ __device__ u32 endpoint(uint2 nodes, int uorv) {
+ 
+ // SeedA's per-edge body. Every thread of the block must call it the same
+ // number of times (64 per edge block), because it has two barriers.
++// Keep the upstream flush threshold and reserve extra shared slots for skew.
+ template<int maxOut>
+-__device__ __forceinline__ void seedAEmit(const u64 edge, uint2 (*tmp)[2*FLUSHA], int *counters, const int col,
++__device__ __forceinline__ void seedAEmit(const u64 edge, uint2 (*tmp)[4*FLUSHA], int *counters, const int col,
+                                           ulonglong4 * __restrict__ buffer, u32 * __restrict__ indexes) {
+-  const int FLUSHA2 = 2*FLUSHA;
++  const int STAGING_A = 4*FLUSHA;
+   const int TMPPERLL4 = sizeof(ulonglong4) / sizeof(uint2);
+   u32 node0 = edge & EDGEMASK;
+   u32 node1 = (edge >> 32) & EDGEMASK;
+   int row = node0 >> YZBITS;
+-  int counter = min((int)atomicAdd(counters + row, 1), (int)(FLUSHA2-1)); // assuming ROWS_LIMIT_LOSSES checked
+-  tmp[row][counter] = make_uint2(node0, node1);
++  int counter = atomicAdd(counters + row, 1);
++  if (counter < STAGING_A)
++    tmp[row][counter] = make_uint2(node0, node1);
++  else
++    x10_flag_trim_fault(X10_SEEDA_SHARED);
+   __syncthreads();
+   if (counter == FLUSHA-1) {
+-    int localIdx = min(FLUSHA2, counters[row]);
++    int localIdx = min(STAGING_A, counters[row]);
+     int newCount = localIdx % FLUSHA;
+     int nflush = localIdx - newCount;
+     u32 grp = row * NX + col;
+-    int cnt = min((int)atomicAdd(indexes + grp, nflush), (int)(maxOut - nflush));
+-    for (int i = 0; i < nflush; i += TMPPERLL4)
+-      buffer[((u64)grp * maxOut + cnt + i) / TMPPERLL4] = *(ulonglong4 *)(&tmp[row][i]);
++    int cnt = atomicAdd(indexes + grp, nflush);
++    if (cnt > maxOut - nflush)
++      x10_flag_trim_fault(X10_SEEDA_BUCKET);
++    else
++      for (int i = 0; i < nflush; i += TMPPERLL4)
++        buffer[((u64)grp * maxOut + cnt + i) / TMPPERLL4] = *(ulonglong4 *)(&tmp[row][i]);
+     for (int t = 0; t < newCount; t++) {
+       tmp[row][t] = tmp[row][t + nflush];
+     }
+@@ -257,9 +275,9 @@ __global__ void SeedA(const siphash_keys sipkeys, ulonglong4 * __restrict__ buff
+   const int lid = threadIdx.x;
+   const int gid = group * dim + lid;
+   const int nthreads = gridDim.x * dim;
+-  const int FLUSHA2 = 2*FLUSHA;
++  const int STAGING_A = 4*FLUSHA;
+ 
+-  __shared__ TARI_LDS_ALIGN_ULL4 uint2 tmp[NX][FLUSHA2]; // needs to be ulonglong4 aligned
++  __shared__ TARI_LDS_ALIGN_ULL4 uint2 tmp[NX][STAGING_A]; // needs to be ulonglong4 aligned
+   __shared__ int counters[NX];
+   const int TMPPERLL4 = sizeof(ulonglong4) / sizeof(uint2);
+ #if !SEEDA_CHECKPOINT && !SEEDA_REHASH
+@@ -301,15 +319,18 @@ __global__ void SeedA(const siphash_keys sipkeys, ulonglong4 * __restrict__ buff
+       seedAEmit<maxOut>(buf[e] ^ last, tmp, counters, col, buffer, indexes);
+ #endif
+   }
+-  uint2 zero = make_uint2(0, 0);
++  const uint2 padding = make_uint2(UINT32_MAX, UINT32_MAX);
+   for (int row = lid; row < NX; row += dim) {
+-    int localIdx = min(FLUSHA2, counters[row]);
++    int localIdx = min(STAGING_A, counters[row]);
+     u32 grp = row * NX + col;
+     for (int j = localIdx; j % TMPPERLL4; j++)
+-      tmp[row][j] = zero;
++      tmp[row][j] = padding;
+     for (int i = 0; i < localIdx; i += TMPPERLL4) {
+-      int cnt = min((int)atomicAdd(indexes + grp, TMPPERLL4), (int)(maxOut - TMPPERLL4));
+-      buffer[((u64)grp * maxOut + cnt) / TMPPERLL4] = *(ulonglong4 *)(&tmp[row][i]);
++      int cnt = atomicAdd(indexes + grp, TMPPERLL4);
++      if (cnt > maxOut - TMPPERLL4)
++        x10_flag_trim_fault(X10_SEEDA_BUCKET);
++      else
++        buffer[((u64)grp * maxOut + cnt) / TMPPERLL4] = *(ulonglong4 *)(&tmp[row][i]);
+     }
+   }
+ }
+@@ -321,7 +342,7 @@ __device__ bool null(u32 nonce) {
+ }
+ 
+ __device__ bool null(uint2 nodes) {
+-  return nodes.x == 0 && nodes.y == 0;
++  return nodes.x == UINT32_MAX && nodes.y == UINT32_MAX;
+ }
+ 
+ #ifndef FLUSHB
+@@ -333,9 +354,9 @@ __global__ void SeedB(const uint2 * __restrict__ source, ulonglong4 * __restrict
+   const int group = blockIdx.x;
+   const int dim = blockDim.x;
+   const int lid = threadIdx.x;
+-  const int FLUSHB2 = 2 * FLUSHB;
++  const int STAGING_B = 4*FLUSHB;
+ 
+-  __shared__ TARI_LDS_ALIGN_ULL4 uint2 tmp[NX][FLUSHB2];
++  __shared__ TARI_LDS_ALIGN_ULL4 uint2 tmp[NX][STAGING_B];
+   const int TMPPERLL4 = sizeof(ulonglong4) / sizeof(uint2);
+   __shared__ int counters[NX];
+ 
+@@ -343,7 +364,7 @@ __global__ void SeedB(const uint2 * __restrict__ source, ulonglong4 * __restrict
+     counters[col] = 0;
+   __syncthreads();
+   const int row = group / NX;
+-  const int bucketEdges = min((int)srcIdx[group], (int)maxOut);
++  const int bucketEdges = srcIdx[group] <= maxOut ? srcIdx[group] : 0;
+   const int loops = (bucketEdges + dim-1) / dim;
+   for (int loop = 0; loop < loops; loop++) {
+     int col;
+@@ -359,22 +380,28 @@ __global__ void SeedB(const uint2 * __restrict__ source, ulonglong4 * __restrict
+       if (!null(edge)) {
+         u32 node1 = edge.x;
+         col = (node1 >> ZBITS) & XMASK;
+-        counter = min((int)atomicAdd(counters + col, 1), (int)(FLUSHB2-1)); // assuming COLS_LIMIT_LOSSES checked
+-        tmp[col][counter] = edge;
++        counter = atomicAdd(counters + col, 1);
++        if (counter < STAGING_B)
++          tmp[col][counter] = edge;
++        else
++          x10_flag_trim_fault(X10_SEEDB_SHARED);
+         }
+     }
+     __syncthreads();
+     if (counter == FLUSHB-1) {
+-      int localIdx = min(FLUSHB2, counters[col]);
++      int localIdx = min(STAGING_B, counters[col]);
+       int newCount = localIdx % FLUSHB;
+       int nflush = localIdx - newCount;
+       u32 grp = row * NX + col;
+ #ifdef SYNCBUG
+       if (grp==0x2d6) printf("group %x size %d lid %d nflush %d\n", group, bucketEdges, lid, nflush);
+ #endif
+-      int cnt = min((int)atomicAdd(dstIdx + grp, nflush), (int)(maxOut - nflush));
+-      for (int i = 0; i < nflush; i += TMPPERLL4)
+-        destination[((u64)grp * maxOut + cnt + i) / TMPPERLL4] = *(ulonglong4 *)(&tmp[col][i]);
++      int cnt = atomicAdd(dstIdx + grp, nflush);
++      if (cnt > maxOut - nflush)
++        x10_flag_trim_fault(X10_SEEDB_BUCKET);
++      else
++        for (int i = 0; i < nflush; i += TMPPERLL4)
++          destination[((u64)grp * maxOut + cnt + i) / TMPPERLL4] = *(ulonglong4 *)(&tmp[col][i]);
+       for (int t = 0; t < newCount; t++) {
+         tmp[col][t] = tmp[col][t + nflush];
+       }
+@@ -382,18 +409,21 @@ __global__ void SeedB(const uint2 * __restrict__ source, ulonglong4 * __restrict
+     }
+     __syncthreads();
+   }
+-  uint2 zero = make_uint2(0, 0);
++  const uint2 padding = make_uint2(UINT32_MAX, UINT32_MAX);
+   for (int col = lid; col < NX; col += dim) {
+-    int localIdx = min(FLUSHB2, counters[col]);
++    int localIdx = min(STAGING_B, counters[col]);
+     u32 grp = row * NX + col;
+ #ifdef SYNCBUG
+     if (group==0x2f2 && grp==0x2d6) printf("group %x size %d lid %d localIdx %d\n", group, bucketEdges, lid, localIdx);
+ #endif
+     for (int j = localIdx; j % TMPPERLL4; j++)
+-      tmp[col][j] = zero;
++      tmp[col][j] = padding;
+     for (int i = 0; i < localIdx; i += TMPPERLL4) {
+-      int cnt = min((int)atomicAdd(dstIdx + grp, TMPPERLL4), (int)(maxOut - TMPPERLL4));
+-      destination[((u64)grp * maxOut + cnt) / TMPPERLL4] = *(ulonglong4 *)(&tmp[col][i]);
++      int cnt = atomicAdd(dstIdx + grp, TMPPERLL4);
++      if (cnt > maxOut - TMPPERLL4)
++        x10_flag_trim_fault(X10_SEEDB_BUCKET);
++      else
++        destination[((u64)grp * maxOut + cnt) / TMPPERLL4] = *(ulonglong4 *)(&tmp[col][i]);
+     }
+   }
+ }
+@@ -496,11 +526,17 @@ __device__ __forceinline__ void StoreRoundDirectWarp(uint2 *dst, u32 *dstIdx, co
+   if (lane == leader)
+     base = atomicAdd(dstIdx + bucket, count);
+   base = tari_shfl_sync(mask, base, leader);
+-  const u32 bktIdx = min(base + rank, (u32)(maxOut - 1));
+-  StoreRoundEdge(dst, bucket * maxOut + bktIdx, edge);
++  const u32 bktIdx = base + rank;
++  if (bktIdx < maxOut)
++    StoreRoundEdge(dst, bucket * maxOut + bktIdx, edge);
++  else
++    x10_flag_trim_fault(X10_ROUND_BUCKET);
+ #else
+-  const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), maxOut - 1);
+-  StoreRoundEdge(dst, bucket * maxOut + bktIdx, edge);
++  const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++  if (bktIdx < maxOut)
++    StoreRoundEdge(dst, bucket * maxOut + bktIdx, edge);
++  else
++    x10_flag_trim_fault(X10_ROUND_BUCKET);
+ #endif
+ }
+ 
+@@ -567,8 +603,11 @@ __global__ void Round0DstHashDynamic(const uint2 * __restrict__ src, uint2 * __r
+     }
+ #if ROUND0_DST_HASH_FALLBACK_PLAIN
+     if (fallback) {
+-      const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), (u32)(maxOut - 1));
+-      StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++      const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++      if (bktIdx < maxOut)
++        StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++      else
++        x10_flag_trim_fault(X10_ROUND_BUCKET);
+     }
+ #else
+     const unsigned fallbackMask = tari_ballot_sync(tari_activemask(), fallback);
+@@ -633,7 +672,7 @@ __global__ void Round(const uint2 * __restrict__ src, uint2 * __restrict__ dst,
+   __syncthreads();
+ 
+   for (int i = 0; i < NP; i++, src += NX2 * maxIn, srcIdx += NX2) {
+-    const int edgesInBucket = min(srcIdx[group], maxIn);
++    const int edgesInBucket = srcIdx[group] <= maxIn ? srcIdx[group] : 0;
+     // if (!group && !lid) printf("round %d size  %d\n", round, edgesInBucket);
+     const int loops = (edgesInBucket + dim-1) / dim;
+ 
+@@ -667,7 +706,7 @@ __global__ void Round(const uint2 * __restrict__ src, uint2 * __restrict__ dst,
+ 
+   src -= NP * NX2 * maxIn; srcIdx -= NP * NX2;
+   for (int i = 0; i < NP; i++, src += NX2 * maxIn, srcIdx += NX2) {
+-    const int edgesInBucket = min(srcIdx[group], maxIn);
++    const int edgesInBucket = srcIdx[group] <= maxIn ? srcIdx[group] : 0;
+     const int loops = (edgesInBucket + dim-1) / dim;
+     for (int loop = 0; loop < loops; loop++) {
+       const int lindex = loop * dim + lid;
+@@ -693,15 +732,24 @@ __global__ void Round(const uint2 * __restrict__ src, uint2 * __restrict__ dst,
+           if (lane == leader)
+             base = atomicAdd(dstIdx + bucket, count);
+           base = tari_shfl_sync(mask, base, leader);
+-          const u32 bktIdx = min(base + rank, (u32)(maxOut - 1));
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = base + rank;
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+           } else {
+-          const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), maxOut - 1);
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+           }
+ #else
+-          const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), maxOut - 1);
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+ #endif
+         }
+       }
+@@ -745,7 +793,7 @@ __global__ void RoundMulti(const uint2 * __restrict__ src, uint2 * __restrict__
+ 
+   for (int j = 0; j < BPB; j++) {
+     const int group = blockIdx.x * BPB + j;
+-    const int edgesInBucket = min(srcIdx[group], maxIn);
++    const int edgesInBucket = srcIdx[group] <= maxIn ? srcIdx[group] : 0;
+     const int loops = (edgesInBucket + dim-1) / dim;
+ 
+     for (int loop = 0; loop < loops; loop++) {
+@@ -766,7 +814,7 @@ __global__ void RoundMulti(const uint2 * __restrict__ src, uint2 * __restrict__
+ 
+   for (int j = 0; j < BPB; j++) {
+     const int group = blockIdx.x * BPB + j;
+-    const int edgesInBucket = min(srcIdx[group], maxIn);
++    const int edgesInBucket = srcIdx[group] <= maxIn ? srcIdx[group] : 0;
+     const int loops = (edgesInBucket + dim-1) / dim;
+     for (int loop = 0; loop < loops; loop++) {
+       const int lindex = loop * dim + lid;
+@@ -792,15 +840,24 @@ __global__ void RoundMulti(const uint2 * __restrict__ src, uint2 * __restrict__
+           if (lane == leader)
+             base = atomicAdd(dstIdx + bucket, count);
+           base = tari_shfl_sync(mask, base, leader);
+-          const u32 bktIdx = min(base + rank, (u32)(maxOut - 1));
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = base + rank;
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+           } else {
+-          const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), maxOut - 1);
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+           }
+ #else
+-          const int bktIdx = min(atomicAdd(dstIdx + bucket, 1), maxOut - 1);
+-          StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          const u32 bktIdx = atomicAdd(dstIdx + bucket, 1);
++          if (bktIdx < maxOut)
++            StoreRoundEdge(dst, bucket * maxOut + bktIdx, outEdge);
++          else
++            x10_flag_trim_fault(X10_ROUND_BUCKET);
+ #endif
+         }
+       }
+@@ -830,9 +887,19 @@ __global__ void Tail(const uint2 *source, uint2 *destination, const u32 *srcIdx,
+   int myEdges = srcIdx[group];
+   __shared__ int destIdx;
+ 
+-  if (lid == 0)
++  if (myEdges > maxIn) {
++    if (lid == 0)
++      x10_flag_trim_fault(X10_TAIL_CAPACITY);
++    return;
++  }
++  if (lid == 0) {
+     destIdx = atomicAdd(dstIdx, myEdges);
++    if (destIdx + myEdges > MAXEDGES)
++      x10_flag_trim_fault(X10_TAIL_CAPACITY);
++  }
+   __syncthreads();
++  if (destIdx + myEdges > MAXEDGES)
++    return;
+   for (int i = lid; i < myEdges; i += dim)
+     destination[destIdx + i] = source[group * maxIn + i];
+ }
+@@ -913,7 +980,7 @@ inline int gpuAssert(cudaError_t code, const char *file, int line, bool abort=tr
+   return code;
+ }
+ 
+-__global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, int *indexes) {
++__global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, u32 *indexes) {
+   const int gid = blockDim.x * blockIdx.x + threadIdx.x;
+   const int lid = threadIdx.x;
+   const int nthreads = blockDim.x * gridDim.x;
+@@ -921,7 +988,7 @@ __global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, int *in
+   __shared__ u32 nonces[PROOFSIZE];
+   u64 buf[EDGE_BLOCK_SIZE];
+ 
+-  if (lid < PROOFSIZE) nonces[lid] = 0;
++  if (lid < PROOFSIZE) nonces[lid] = UINT32_MAX;
+   __syncthreads();
+   for (int blk = 0; blk < loops; blk += EDGE_BLOCK_SIZE) {
+     u32 nonce0 = gid * loops + blk;
+@@ -932,15 +999,15 @@ __global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, int *in
+       u32 v = (edge >> 32) & EDGEMASK;
+       for (int p = 0; p < PROOFSIZE; p++) { //YO
+         if (recoveredges[p].x == u && recoveredges[p].y == v) {
+-          nonces[p] = nonce0 + i;
++          atomicMin(&nonces[p], nonce0 + i);
+         }
+       }
+     }
+   }
+   __syncthreads();
+   if (lid < PROOFSIZE) {
+-    if (nonces[lid] > 0)
+-      indexes[lid] = nonces[lid];
++    if (nonces[lid] != UINT32_MAX)
++      atomicMin(&indexes[lid], nonces[lid]);
+   }
+ }
+ 
+@@ -1423,9 +1490,9 @@ struct solver_ctx {
+ #endif
+ #if RECOVERY_SMALL_OUTPUT
+       if (rc == cudaSuccess)
+-        rc = trimmer.memset_zero(recoverIndexes, PROOFSIZE * sizeof(u32));
++        rc = cudaMemsetAsync(recoverIndexes, 0xff, PROOFSIZE * sizeof(u32), trimmer.stream);
+       if (rc == cudaSuccess) {
+-        Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, (int *)recoverIndexes);
++        Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, recoverIndexes);
+         rc = cudaGetLastError();
+       }
+       if (rc == cudaSuccess)
+@@ -1433,9 +1500,9 @@ struct solver_ctx {
+                                   PROOFSIZE * sizeof(u32));
+ #else
+       if (rc == cudaSuccess)
+-        rc = trimmer.memset_zero(trimmer.indexesE[1], trimmer.indexesSize);
++        rc = cudaMemsetAsync(trimmer.indexesE[1], 0xff, PROOFSIZE * sizeof(u32), trimmer.stream);
+       if (rc == cudaSuccess) {
+-        Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, (int *)trimmer.indexesE[1]);
++        Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, trimmer.indexesE[1]);
+         rc = cudaGetLastError();
+       }
+       if (rc == cudaSuccess)
