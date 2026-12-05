@@ -64,23 +64,28 @@
 
 ## Current checkpoint
 
-Phase 3D.3 complete on phase3d/opencl-trimming-efficiency from faae883.
+Phase 3D.4 complete on phase3d/opencl-deepseek-research from a1a9f3a.
 Control remains --batched --early-trim --hash-batch --kernel-efficiency
 --pipeline --shard-indexing, with the accepted 1.00808 graphs/s baseline.
-Prior Vega 64 profiles measured 0.324985 s of trimming, including 0.130708 s
-for the first dispatch. A bounded experiment selected the destination shard
-address per lane before issuing one survivor store. Trim wall time improved
-2.50% and 1.63%. Complete-graph throughput changed +2.23% and -0.61% in two
-alternating pairs. The prototype missed the screen and was removed.
+A bounded experiment retained the leading 12,288 bucket-local nodes in a
+24 KiB LDS array during the fused trim classify pass, so the filter could
+reject dead edges without reloading the source record (--trim-node-cache,
+requiring --shard-indexing). Static gfx900 code kept trim at 74 VGPR, 100
+SGPR and zero scratch, with 29,696 bytes of LDS (two resident groups).
+Reduced native validation passed 128 assertions at bits 10/12/15 with
+identical survivor counts.
 
-All 12 supervised offline graphs completed with matching survivor counts
-and valid nonce-41 proofs in the solver's CPU verifier. The byte-identical
-accepted solver retains prior exact-survivor, official Swap proof, overflow,
-cancellation and reuse validation. Two SDK-disabled focused CTests passed.
-Thermal limits, independent fan, stock auto policy, Frontier inference and
-offline isolation held. Idle VRAM returned to 8,355,840 bytes. Historical
-mainnet fixture gate remains OPEN. No hardware tuning, live mining, main
-merge, NVIDIA or infrastructure changes.
+The alternating AB BA AB screen at nonces 41 and 42 regressed complete-graph
+throughput by 1.88%, 4.42% and 2.22%. Mean trim time rose from 0.418347 s to
+0.470703 s (+12.5%) while recovery fell from 0.203122 s to 0.177695 s.
+Survivor counts matched control exactly (132,054 and 122,091) and every
+graph completed, so the added LDS traffic, not correctness, lost the screen.
+The prototype was removed.
 
-See benchmarks/phase3d3-opencl-trimming-efficiency.json. Commit, push and stop.
+Peak VRAM was 7,887,716,352 bytes; maximum labelled temperature 35 C and the
+independent fan held 2357-2374 rpm. The Frontier adapter was not used and no
+live mining, hardware tuning, main merge, NVIDIA or infrastructure change was
+made. Historical mainnet fixture gate remains OPEN.
+
+See benchmarks/phase3d4-opencl-trim-node-cache.json. Commit, push and stop.
 Further optimization or benchmarking requires a new assignment.
