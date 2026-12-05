@@ -79,8 +79,8 @@ public:
         if(begin+count==p_.edges) {
             void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&src_,&in_counts_,
                            &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
-                           &p_.coarse_cols,&error_};
-            launch(seed_b_,p_.coarse_groups,rargs);
+                           &p_.coarse_cols,&seed_splits_,&error_};
+            launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);
             sync(); // drain before releasing the coarse region
             checked(cuMemFree(static_cast<CUdeviceptr>(coarse_)),"V3 coarse free");coarse_=0;
             if(!b_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&b_),p_.alive_bytes),"V3 trim buffer alloc");
@@ -188,8 +188,8 @@ public:
          launch(seed_a_,(count/64+255)/256,args);}
         {void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&w_.edges,&counts_a_,
                         &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
-                        &p_.coarse_cols,&error_};
-         launch(seed_b_,p_.coarse_groups,rargs);}
+                        &p_.coarse_cols,&seed_splits_,&error_};
+         launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);}
         {void* hargs[]={&w_.edges,&counts_a_,&p_.capacity_a,&accum};
          launch(xhash_,p_.buckets,hargs);}
         sync();
@@ -288,6 +288,7 @@ private:
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     Address coarse_=0,coarse_counts_=0,b_=0;
     unsigned coarse_row_shift_=0;
+    unsigned seed_splits_=32; // seed_b blocks per coarse group
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
     c29s::Keys keys_{};ExecutionTimings timings_{};

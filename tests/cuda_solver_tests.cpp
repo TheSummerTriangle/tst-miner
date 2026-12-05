@@ -210,13 +210,13 @@ void bounds() {
     SolverOptions v3; v3.v2=true; v3.staged_seeding=true;
     const auto vp3=memory_plan({29},{},v3);
     check(vp3.staged_seeding && vp3.device_bytes==vp.device_bytes && vp3.buckets==vp.buckets &&
-          vp3.coarse_rows==128 && vp3.coarse_cols==32 && vp3.coarse_groups==4096 &&
-          vp3.coarse_capacity==150367 && vp3.coarse_bytes==4927225856ULL &&
+          vp3.coarse_rows==128 && vp3.coarse_cols==1 && vp3.coarse_groups==128 &&
+          vp3.coarse_capacity==4734991 && vp3.coarse_bytes==4848630784ULL &&
           vp3.peak_device_bytes()==vp.device_bytes-vp.alive_bytes+vp3.coarse_bytes &&
           vp3.peak_total_bytes()>8589934592ULL && vp3.peak_total_bytes()<10737418240ULL,
           "V3 staged coarse geometry and transient peak bound");
     const auto rp3=memory_plan({14},{},v3);
-    check(rp3.coarse_rows==128 && rp3.coarse_cols==2 && rp3.coarse_groups==256 && rp3.coarse_capacity==151,
+    check(rp3.coarse_rows==128 && rp3.coarse_groups==128 && rp3.coarse_capacity==247,
           "V3 reduced staged geometry");
     v3.v2=false;invalid([&] {memory_plan({14},{},v3);});
     SolverOptions v3x; v3x.v2=true; v3x.staged_seeding=true; v3x.fused_rebucket=true;

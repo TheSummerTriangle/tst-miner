@@ -169,18 +169,20 @@ MemoryPlan memory_plan(solver::Graph graph, const solver::Limits& limits, const 
         plan.device_bytes=plan.edge_bytes+plan.alive_bytes+plan.degree_bytes+12ULL*plan.survivor_capacity+4;
         if (options.staged_seeding) {
             // Two-level staged seeding (V3 feasibility): a transient coarse stage
-            // keyed by the top row bits replaces the per-edge global scatter. The
-            // coarse rows must keep every block's destination magazine table within
-            // one fine-bucket span of 256 entries, and the deferred trim buffer
-            // never coexists with the coarse region.
+            // keyed by the top row bits replaces the per-edge global scatter. One
+            // row-group per 2^row_shift nodes keeps every block's destination
+            // magazine table inside shared memory; the deferred trim buffer never
+            // coexists with the coarse region. Column sub-splitting is rejected:
+            // per-block column assignment concentrates all traffic when a chunk
+            // yields fewer blocks than columns.
             plan.staged_seeding=true;
             const auto row_bits=std::min(7u,graph.edge_bits-1u);
             plan.coarse_rows=1u<<row_bits;
+            plan.coarse_cols=1;
+            plan.coarse_groups=plan.coarse_rows;
             const unsigned row_shift=graph.edge_bits-row_bits;
             if (row_shift>plan.local_bits+8u)
                 throw std::invalid_argument("staged seeding geometry exceeds the magazine bound");
-            plan.coarse_cols=std::max(1u,std::min(32u,plan.edges/(64u*plan.coarse_rows)));
-            plan.coarse_groups=plan.coarse_rows*plan.coarse_cols;
             const auto mean=static_cast<unsigned long long>(plan.edges)/plan.coarse_groups;
             const auto deviation=static_cast<unsigned long long>(std::sqrt(static_cast<double>(mean))+0.5);
             // Fail-closed headroom: V2's 12.5% plus eight Poisson deviations.
