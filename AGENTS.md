@@ -60,22 +60,30 @@
 
 ## Current checkpoint
 
-Phase 2B.6 complete on phase2b/cuda-endpoint-locality, based on accepted 5149489.
-One direct uint16 endpoint-plane layout retained opt-in (`--endpoint-locality`).
-Persistent exact-degree/active-compaction solver remains default as instructed;
-two-bit classification and old ID-only bucket prototype remain disabled by default.
-Three alternating three-graph pairs: median steady control/direct throughput
-0.793198 / 0.850622 graphs/s (+7.24%), graph 1.260720 / 1.175610 s, trimming
-1.044106 / 0.964780 s; sampled VRAM 6856 / 7882 MiB. All pairs improve. Extra
-endpoint plane costs 1 GiB; total payload bound 8,069,321,104 fits 8 GiB budget.
-132,054 exact final survivors and retained seed-0 nonce-41 proof agree with control;
-official Swap accepts. Historical mainnet fixture gate remains OPEN.
-1274 host, 396 control / 400 direct native assertions, five focused CTest checks,
-four focused direct sanitizers and split-diagnostic memcheck pass. Overflow,
-scan-group boundary, reuse and queued-filter/stale cancellation checks pass.
-Diagnostic split of eight early passes: gather/materialization 213.276 ms,
-count/classify 43.875 ms, filtering 128.450 ms (not additive attribution of old
-479 ms fused phase). Direct fused count/filter 137.245 ms; next measured cost is
-prefix/scatter at 488.102 ms. See docs/CUDA-ENDPOINT-LOCALITY.md and benchmark JSON.
-No Atlas operations, mining, merge, daemon restart, system or Vega modifications.
-Commit/push and stop; no further optimization authorized.
+Phase 2H.2 complete on phase2h/cuda-staged-seeding, based on accepted 478be1c
+(includes the accepted architectural research proposal). One CUDA V3 staged
+seeding prototype (opt-in --v3): faithful source-partitioned two-level
+magazine generation (Tromp mean.cu SeedA/SeedB adaptation at the admitted
+pinned revision) with grouped reservations, warp-collective coalesced flushes
+and a split-span refine into the exact V2 fine buckets; identical V2
+trim/hash/recover downstream; fail-closed everywhere. Correctness fully
+validated on the final binary: 1,282 host, 403 V2 control and 406 staged
+native reduced assertions; exact 18-bit multisets; full-size nonce-41
+identical (132,054 survivors, retained 32-edge proof, official Swap oracle);
+staged/direct populations and fingerprints equal; four focused sanitizers all
+exit 0 with zero findings. Historical mainnet fixture gate remains OPEN.
+Falsified on the Concept 1 performance gate: generation 0.283 s cold / 0.763 s
+steady vs the 0.103 s control (target < 0.085 s). Precise limitations: per-edge
+block-barrier rounds collapse latency hiding (seed_a alone 0.218 s); the
+staged write path removes only ~15–30 ms of append cost since the two-pass
+SipHash floor dominates generation (the magazines-receipt scatter attribution
+needs revision); 12.57 GB transient+persistent demand trips WDDM sysmem
+fallback on the 12 GB card (sampled 12,000 MiB, 177 W mean). Amdahl correction
+recorded: a perfect 50–60 ms staged generation supports ~14–18% complete-graph
+improvement; no trimming benefit claimed or measured (0.165 vs 0.160 s within
+noise). Prototype preserved on the research branch; default tree unchanged; no
+merge. Incidental base fix: missing disabled-build v2_executor stub broke
+CPU-only tst-cuda-solve links. Receipt docs/CUDA-V3-STAGED-SEEDING.md and
+benchmarks/phase2h2-cuda-v3-staged.json. No Atlas online operations, mining,
+tuning, daemon restart, system or Vega modifications. Commit/push and stop; no
+further optimization authorized.

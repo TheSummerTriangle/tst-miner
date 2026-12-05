@@ -1,0 +1,104 @@
+{
+  "phase": "2H.2",
+  "title": "CUDA V3 staged seeding (two-level magazine generation) prototype",
+  "date": "2026-12-05",
+  "base_commit": "478be1c",
+  "branch": "phase2h/cuda-staged-seeding",
+  "prototype_commit": "194e7fe",
+  "default_tree_unchanged": true,
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 3080",
+    "pci_bus_id": "00000000:0A:00.0",
+    "memory_mib": 12288,
+    "driver_version": "621.01",
+    "power_limit_w": 350,
+    "toolchain": "portable CUDA 13.5 / VS BuildTools 2026 / cmake 4.5.1, NMake Release, compute_86"
+  },
+  "binaries_sha256": {
+    "reg_staged": "9ab4274ccedef4887e78d8e562226755c611e9d363b5ac804a247af2368f0b6f",
+    "ctrl_v2": "e1de1da3756da407e5eba3196d10e03f430f8467ae6185b34dd6a2fcb56439fb"
+  },
+  "correctness": {
+    "host_assertions": 1282,
+    "native_v2_control_assertions": 403,
+    "native_staged_reduced_assertions": 406,
+    "full_size_survivors_both_paths": 132054,
+    "full_size_assertions": 10,
+    "retained_proof": "seed 0 nonce 41, 32 edges, official Swap oracle accepted",
+    "staged_direct_reduced_multisets": "exact equal at 18 bits",
+    "staged_direct_full_populations_and_xor": "equal",
+    "sanitizers": {
+      "memcheck": "exit 0, zero findings",
+      "racecheck": "exit 0, zero hazards",
+      "synccheck": "exit 0, zero findings",
+      "initcheck": "exit 0, zero findings",
+      "scope": "quick staged subset (10-bit differentials, forced overflow, faulted plans, cancellation) inside a bounded env-selectable native deadline"
+    },
+    "forced_failures": "coarse capacity, destination capacity, hash slots, tail, repeated generation: all fail closed"
+  },
+  "memory_plan_full_size": {
+    "device_persistent_bytes": 8060141576,
+    "transient_coarse_bytes": 4848630784,
+    "peak_device_bytes": 9687809032,
+    "peak_total_bytes": 9778700960,
+    "coarse_groups": 128,
+    "coarse_capacity": 4734991
+  },
+  "measurement_nonce41_cold_final_binary": {
+    "ctrl_gen_s": 0.1031198,
+    "ctrl_trim_s": 0.1552366,
+    "ctrl_rec_s": 0.081815,
+    "ctrl_elapsed_s": 0.7149659,
+    "staged_gen_s": 0.2832252,
+    "staged_trim_s": 0.2285874,
+    "staged_rec_s": 0.0864689,
+    "staged_elapsed_s": 0.874081,
+    "survivors": 132054,
+    "trim_passes": 128
+  },
+  "stage_split_cold_nonce41": {
+    "seed_a_s": 0.218326,
+    "seed_b_s": 0.046738
+  },
+  "screen_pair_s1_28graphs": {
+    "order": "ctrl,reg",
+    "ctrl": {
+      "wall_s": 10.2711, "mean_watts": 249.79, "peak_mib": 7886, "max_temp_c": 48.97,
+      "steady_graphs": 24,
+      "gen_s": 0.10426, "trim_s": 0.159613, "rec_s": 0.079886, "cpu_rec_s": 0.060322,
+      "graph_s": 0.343838, "gps": 2.9083, "syncs_per_graph": 275
+    },
+    "reg": {
+      "wall_s": 28.9004, "mean_watts": 177.11, "peak_mib": 12000, "max_temp_c": 47.19,
+      "steady_graphs": 24,
+      "gen_s": 0.762779, "trim_s": 0.164736, "rec_s": 0.092919, "cpu_rec_s": 0.07303,
+      "graph_s": 1.020587, "gps": 0.9798, "syncs_per_graph": 276,
+      "note": "steady coarse alloc/free cycles exceed 12 GB card capacity; WDDM sysmem fallback makes generation PCIe-bound"
+    }
+  },
+  "resources_per_graph_full_size": {
+    "hash_evaluations": 1073741824,
+    "hash_evaluations_note": "two-pass chained SipHash, identical to the V2 control; no destination-dependent sweeps",
+    "global_atomic_reservations_staged": 100663296,
+    "global_atomic_reservations_control": 536870912,
+    "atomic_reduction": "flush tickets ~536870912/16 coarse + ~536870912/8 fine; control reserves per edge",
+    "sampled_transient_peak_mib": [8974, 9440, 12000]
+  },
+  "falsification": {
+    "target_gen_s": 0.085,
+    "measured_gen_s": {"cold": 0.2832252, "steady": 0.762779, "control": 0.1031198},
+    "gate": "REJECT per the accepted proposal's experiment gate",
+    "amdahl_correction": "reducing 103 ms to 50-60 ms would support roughly 14-18% complete-graph improvement; the prototype regresses generation, so no trimming benefit is claimed or measured",
+    "limitation_1": "per-edge block-barrier magazine rounds (2 __syncthreads per 64-edge chain round, 32 KB shared, 3 blocks/SM) collapse latency hiding; seed_a alone costs ~2.1x the control's entire generation",
+    "limitation_2": "the two-pass SipHash floor is shared with the control; the scattered append the staging eliminates is worth only ~15-30 ms of the control's 103 ms generation, not the ~70 ms the scatter-attribution model assumed",
+    "limitation_3": "transient VRAM: persistent 8.06 GB + coarse 4.51 GB = 12.57 GB demand on a 12 GB card; steady alloc/free cycles trip WDDM sysmem fallback (sampled 12000 MiB peak, 177 W mean) and generation becomes PCIe-bound"
+  },
+  "safety": {
+    "atlas_internet": "offline throughout",
+    "live_mining": false,
+    "hardware_tuning": false,
+    "thermal_stop_c": 80,
+    "watchdog_s": 120,
+    "mainnet_fixture_gate": "OPEN"
+  }
+}

@@ -1,36 +1,38 @@
-# Codex state — Phase 2D V2 feasibility complete
+# Codex state — Phase 2H.2 V3 staged seeding complete
 
-- Assignment complete: one CUDA V2 prototype, essential offline validation and
-  matched measurements. Branch pushed to origin; no further work authorized.
-- Branch phase2d/cuda-v2, isolated worktree TST-Miner-cuda-v2, base dbd7f4a.
-  Last code commit **2b4d073**; final documentation/state commit is separate HEAD.
-- Opt-in --v2 SM 8.6 executor: direct endpoint bucket generation, checked
-  asymmetric ping-pong buffers, shared two-plane degree classification, fused
-  trim/rebucket and exact endpoint-hash/nonce regeneration at recovery. Existing
-  solver/consensus gates retained; V1 default and rejected switches unchanged.
-- 1278 host assertions, 403 V2 native assertions, 396 V1 native assertions,
-  five focused CTests and five CLI plan/conflict checks pass. Four focused
-  sanitizers each pass 403 assertions with zero findings/leaks. Forced generation,
-  destination, hash and tail overflow plus queued/stale cancellation covered.
-- Final-binary nonce-41: nine assertions, 132054 exact survivor IDs/endpoints,
-  same retained proof, independent official Swap acceptance. Historical mainnet
-  fixture gate remains OPEN; no release/mainnet acceptance claim.
-- Three alternating V1-direct/V2 pairs, 28 graphs/process, all 168 complete.
-  Aggregate measured windows: V1 0.84724 GPS / 244.47 W / 0.003466 graphs/J;
-  V2 1.08220 GPS / 182.17 W / 0.005941 graphs/J. +27.73% GPS, +71.42% graphs/J.
-  VRAM 7882/7886 MiB sampled; maximum temperature 49.97°C; returns to 0 MiB.
-  3 GPS target not achieved. V2 device payload 8060665864 bytes, combined bound
-  8072726920. Full receipt docs/CUDA-V2.md and benchmarks/phase2d-cuda-v2.json.
-- Remaining architectural cost: ~0.6865 s trimming, 65536 trim launches and 2343
-  waits/graph. Recommended later task: bounded bucket-based launch scheduling
-  independent of V1 dense chunks, with empty-bucket avoidance; requires new task.
-- Tromp GPL alternative/per-file scope documented; no GGM3 source imported.
-  Atlas stays internet-offline. No mining, merge, daemon restart, tuning,
-  network/system/production or Vega infrastructure changes. No blockers.
-- Benchmark binary SHA256 fca8480173423004d3ed7020ca7cbe09a57be0e46d90b8dfa2591f710aac90b2.
-  Private scripts/raw receipts /tmp/tst-v2 and existing Windows toolchain area;
-  Windows SFTP download truncated at 200 KiB; legacy SCP copied the complete
-  653312-byte results archive, all contents extracted/parsed. No system changes.
-- Published code 2b4d073 and results c42d04b on origin/phase2d/cuda-v2.
-  This final state-only commit is separate HEAD.
-- Exact next action: report actual results and stop. No pending task or blocker.
+- Assignment complete: one CUDA V3 staged-seeding prototype on
+  `phase2h/cuda-staged-seeding`, base 478be1c, prototype commit 194e7fe.
+  Branch pushed to origin; no further work authorized.
+- Faithful source-partitioned two-level staged generation (Tromp mean.cu
+  SeedA/SeedB adaptation, GPL-2.0-or-later per-file admission recorded):
+  coarse row-group magazines with warp-collective grouped-reservation bursts,
+  split-span refine into the exact V2 fine buckets, identical V2
+  trim/hash/recover downstream. Fail-closed everywhere; no clamping, no zero
+  padding, no silent loss; zero endpoints and multiplicities preserved.
+- Correctness fully validated on the final binary (SHA 9ab4274c…): 1,282 host,
+  403 V2 control and 406 staged native reduced assertions, exact 18-bit
+  multisets, full-size nonce-41 identical (132,054 survivors, retained proof,
+  official Swap oracle), staged/direct populations and fingerprints equal,
+  memcheck/racecheck/synccheck/initcheck all exit 0 with zero findings.
+  Historical mainnet fixture gate remains OPEN.
+- Falsified on the performance gate: generation 0.283 s cold / 0.763 s steady
+  vs the 0.103 s control (target < 0.085 s). Precise limitations: per-edge
+  block-barrier rounds collapse latency hiding (seed_a alone 0.218 s); the
+  scatter the staging removes is worth only ~15–30 ms of the control's
+  generation (two-pass SipHash floor dominates — the magazines-receipt
+  scatter-attribution needs revision); 12.57 GB transient+persistent demand
+  trips WDDM sysmem fallback on the 12 GB card (sampled 12,000 MiB peak).
+- Amdahl correction recorded: a perfect 50–60 ms staged generation would
+  support ~14–18% complete-graph improvement; no trimming benefit claimed or
+  measured (trim 0.165 vs 0.160 s, within noise).
+- Prototype preserved on the research branch for the record; default tree
+  unchanged; no merge. Retry requirements documented in the receipt: barrier-
+  free magazines and a transient-VRAM-fit redesign first.
+- Incidental fix on the base: missing disabled-build v2_executor stub broke
+  CPU-only tst-cuda-solve links; fixed with the established stub pattern.
+- Atlas stayed internet-offline throughout. No mining, tuning, AMD, system or
+  Vega infrastructure changes. Machine-readable receipt
+  benchmarks/phase2h2-cuda-v3-staged.json; full receipt
+  docs/CUDA-V3-STAGED-SEEDING.md.
+- Exact next action: report actual results and stop. No pending task or
+  blocker.
