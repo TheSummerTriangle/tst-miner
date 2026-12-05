@@ -64,26 +64,22 @@
 
 ## Current checkpoint
 
-Phase 3D.1 complete on phase3d/opencl-kernel-optimization from accepted 13749bf.
-Control: --batched --early-trim --hash-batch --kernel-efficiency --pipeline.
-Add --shard-indexing for power-of-two endpoint shard addressing: division and
-remainder become shift/mask in load/append helpers. Original operators remain
-control. No allocation/layout/stride/capacity/hash/consensus/work-bound changes.
-One experiment; three short alternating pairs all improve (+3.35%, +11.21%,
-+2.93%). Median control/experimental 0.973364/1.008079 graphs/s (+3.57%); median
-graph 1.027365/0.991986 s, generation 0.306630/0.276117 s, trim 0.412038/0.404128 s.
-Reused 3C.5 profiles; correctness-run trim device 0.357499->0.324985 s but first
-trim 0.125126->0.130708 s regresses. No per-kernel/occupancy/register claim.
-126 reduced assertions; 43 control/63 experimental full assertions: exact 132054
-survivors/accepted checksum, nonce-41 proof, unchanged official Swap accepts.
-Densest cancel 0.131177 s/max wait 0.131090 s; paired cancel 0.011399 s; exact reuse.
-One-second validation gate preserved. Six native/eight SDK-disabled focused
-CTests pass; no packages installed. Payload 7,791,706,120 B unchanged; sampled peak
-7,891,386,368/7,889,813,504 B (7.349/7.348 GiB). PPT mean ranges 85.83–87.06 /
-83.53–88.88 W are whole-arm PPT, not board power; no graphs/J claim. Maximum
-edge/junction/memory 35/43/39 C both paths. Healthy existing fan 40%, auto policy,
-no settings writes. Frontier original inference/fan preserved; target no default
-route; used VRAM reclaimed to 8,355,840 B. Registered workers offline/undisturbed;
-no infrastructure/NVIDIA/main/live-mining changes. Historical mainnet gate OPEN.
-See docs/AMD-SHARD-INDEXING.md and benchmarks/phase3d1-opencl-shard-indexing.json.
-Commit, push and stop; no further optimization/benchmark authorized.
+Phase 3D.2 complete on phase3d/opencl-memory-efficiency from accepted c6f90bd.
+Control remains --batched --early-trim --hash-batch --kernel-efficiency
+--pipeline --shard-indexing. One bounded offline Vega 64 experiment packed
+11-bit recovery tags into existing table entries to skip mismatched tail
+loads. All three recovery stages improved (median 0.203993 to 0.194753 s).
+Complete-graph pairs changed +0.21%, +0.76%, -1.03% (median +0.37%).
+Whole-arm PPT does not establish energy per graph. Prototype removed.
+
+126 reduced, 43 control and 63 tagged full assertions passed, including
+overflow, exact 132054 survivors with accepted checksum, official nonce-41
+proof, cancellation and exact reuse. One-second gate preserved. Six native
+and eight SDK-disabled focused CTests passed. Supervised offline run kept
+thermal limits, healthy independent fan, stock auto policy, Frontier inference
+and offline isolation. Idle VRAM returned to 8,355,840 bytes. Historical mainnet
+fixture gate remains OPEN. No hardware tuning, live mining, main merge,
+NVIDIA or infrastructure changes.
+
+See docs/AMD-MEMORY-EFFICIENCY.md and benchmarks/phase3d2-opencl-memory-efficiency.json.
+Commit, push and stop; no further optimization or benchmarking is authorized.
