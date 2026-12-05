@@ -346,3 +346,11 @@ The standalone Swap adaptation ships a patch for the pinned extended
 sources and the source tree's normal CUDA build dependencies. Apply the patch
 to the pinned source with its GPL and third-party notices intact. No upstream
 binary, pool code, vendor archive, or toolchain is distributed on this branch.
+
+X10.2 adds [a second patch](../research/x10/x10-exact.patch) against the same
+pinned source after the X10.1 guards. It modifies `mean_c29.cu`, `graph.hpp`
+and `compress.hpp`, all within the documented Tromp/Vadura GPL-2.0-or-later
+derivation. The patch retains the original headers and notices in the source
+tree. The original TST CUDA V2 and consensus sources are linked as the bounded
+same-job fallback and proof verifier. See [X10.2](X10-EXACT.md) for build and
+qualification details.

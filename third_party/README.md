@@ -189,3 +189,9 @@ third-party notice, Tromp's original license, and the inherited copyright lines.
 The three BLAKE2 files retain their original notices under the CC0 option. This
 admission is scoped to the listed standalone source and does not include any
 pool/controller, protocol, release binaries, or runtime packages.
+
+X10.2 reuses the same three solver files from the same pin and applies
+[`x10-exact.patch`](../research/x10/x10-exact.patch) after the original guard
+patch. The CUDA trimmer, graph and compressor keep the GPL-2.0-or-later
+alternative and original attribution. No new upstream or binary dependency
+is admitted.

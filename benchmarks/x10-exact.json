@@ -1,0 +1,376 @@
+{
+  "assignment": "X10.2 exact single-slot NVIDIA solver",
+  "base": "de4348e5e4373ad6fd8ea232dd641e94a4fce204",
+  "extended_tari_pin": "5c46f20dcc85ecd60a3e4187773373504f3e2ed3",
+  "binary_sha256": {
+    "x10": "c6e4b414b92e16c38afddf5e7e5b2d88e240a0d75748a8cad90b6709ab3994db",
+    "v2_reference": "d3b1a0e1d88c8ab0fb7e473cb0a02e824387c837f76bd5f8b41529353418787b"
+  },
+  "environment": {
+    "gpu": "RTX 3080",
+    "memory_mib": 12288,
+    "driver": "621.01",
+    "os": "Windows",
+    "cuda": "13.5.37",
+    "msvc": "19.52.37029",
+    "slots": 1
+  },
+  "bounds": {
+    "batch_seconds": 55,
+    "thermal_stop_c": 80,
+    "sensor_sleep_ms": 150,
+    "cleanup_memory_mib": 0,
+    "v2_work_steps": 300000000000,
+    "v2_memory_bytes": 8589934592,
+    "v2_max_solutions": 64
+  },
+  "method": "Complete graphs and trapezoidal board energy over each child-process lifetime, including startup, fallback, and cleanup.",
+  "population": {
+    "nonces": [
+      0,
+      223
+    ],
+    "synthetic_seed": 0,
+    "x10_passes": 50,
+    "v2_passes": 128,
+    "batches": [
+      {
+        "nonces": [
+          0,
+          95
+        ],
+        "exact_yield_match": true,
+        "proof_nonces": {
+          "41": 1,
+          "43": 1,
+          "52": 1
+        },
+        "x10": {
+          "completed": 96,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 18.853011,
+          "internal_graphs_s": 5.092,
+          "retry_masks": {
+            "75": 2
+          },
+          "fast_path_mean": {
+            "trim_seconds": 0.12891127368421051,
+            "host_search_seconds": 0.05858941052631579,
+            "recovery_seconds": 0.0004996631578947368,
+            "graph_seconds": 0.18817348421052632
+          },
+          "fallbacks_detail": {
+            "75": {
+              "mask": 2,
+              "survivors": 123997,
+              "proofs": 0,
+              "trim_seconds": 0.029522,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.656142,
+              "graph_seconds": 0.68779
+            }
+          },
+          "process_seconds": 18.985456,
+          "board_j": 4649.12334120428,
+          "board_mean_w": 244.8781499482699,
+          "samples": 96,
+          "maximum_sample_gap_seconds": 0.22765100000000005,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 40.28,
+          "process_graphs_s": 5.056502198314331,
+          "graphs_per_joule": 0.020649054231186036
+        },
+        "v2": {
+          "internal_seconds": 28.007525,
+          "internal_graphs_s": 3.42765024757,
+          "completed": 96,
+          "proofs": 3,
+          "process_seconds": 28.0184593,
+          "board_j": 7862.7510429645445,
+          "board_mean_w": 280.62753054250004,
+          "samples": 138,
+          "maximum_sample_gap_seconds": 0.21982400000000002,
+          "peak_memory_mib": 7886,
+          "peak_temperature_c": 45.0,
+          "process_graphs_s": 3.4263125952824964,
+          "graphs_per_joule": 0.012209467077798318
+        }
+      },
+      {
+        "nonces": [
+          96,
+          223
+        ],
+        "exact_yield_match": true,
+        "proof_nonces": {
+          "217": 2,
+          "221": 1
+        },
+        "x10": {
+          "completed": 128,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 25.389336,
+          "internal_graphs_s": 5.041,
+          "retry_masks": {
+            "168": 2
+          },
+          "fast_path_mean": {
+            "trim_seconds": 0.12886222047244095,
+            "host_search_seconds": 0.062224590551181104,
+            "recovery_seconds": 0.00037833070866141727,
+            "graph_seconds": 0.19156768503937008
+          },
+          "fallbacks_detail": {
+            "168": {
+              "mask": 2,
+              "survivors": 131401,
+              "proofs": 0,
+              "trim_seconds": 0.029742,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.650516,
+              "graph_seconds": 0.682692
+            }
+          },
+          "process_seconds": 25.5294108,
+          "board_j": 6612.4425259155205,
+          "board_mean_w": 259.01273545707994,
+          "samples": 129,
+          "maximum_sample_gap_seconds": 0.22417599999999993,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 49.47,
+          "process_graphs_s": 5.0138250742551405,
+          "graphs_per_joule": 0.019357446132551127
+        },
+        "v2": {
+          "internal_seconds": 37.3175977,
+          "internal_graphs_s": 3.43001714711,
+          "completed": 128,
+          "proofs": 3,
+          "process_seconds": 37.3312648,
+          "board_j": 10389.787029804593,
+          "board_mean_w": 278.31328741384067,
+          "samples": 183,
+          "maximum_sample_gap_seconds": 0.22345099999999984,
+          "peak_memory_mib": 7886,
+          "peak_temperature_c": 47.94,
+          "process_graphs_s": 3.4287614064444987,
+          "graphs_per_joule": 0.012319790543618812
+        }
+      }
+    ],
+    "totals": {
+      "x10": {
+        "completed_graphs": 224,
+        "verified_proofs": 6,
+        "process_seconds": 44.5148668,
+        "process_graphs_s": 5.032026738536708,
+        "board_j": 11261.5658671198,
+        "board_mean_w": 252.98437750508555,
+        "graphs_per_joule": 0.01989066197747943,
+        "peak_memory_mib": 7888,
+        "peak_temperature_c": 49.47
+      },
+      "v2": {
+        "completed_graphs": 224,
+        "verified_proofs": 6,
+        "process_seconds": 65.3497241,
+        "process_graphs_s": 3.4277114874613526,
+        "board_j": 18252.538072769137,
+        "board_mean_w": 279.3055108364128,
+        "graphs_per_joule": 0.01227226586828406,
+        "peak_memory_mib": 7886,
+        "peak_temperature_c": 47.94
+      }
+    },
+    "detected_overflows": 2,
+    "fallbacks": 2,
+    "fallback_fraction": 0.008928571428571428,
+    "all_proof_sets_exact_match": true,
+    "official_swap_accepted_proofs": 6
+  },
+  "fixtures": {
+    "41": {
+      "mask": 0,
+      "survivors": 780504,
+      "proofs": 1,
+      "trim_seconds": 0.291308,
+      "host_search_seconds": 0.073706,
+      "recovery_seconds": 0.015709,
+      "fallback_seconds": 0.0,
+      "graph_seconds": 0.380771,
+      "SeedA_profile": {
+        "nonce": 41,
+        "capacity": 34048,
+        "min": 32384,
+        "p50": 33152,
+        "p95": 33452,
+        "p99": 33576,
+        "max": 33940,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0,
+        "total_reservations": 543160972
+      }
+    },
+    "75": {
+      "mask": 2,
+      "survivors": 123997,
+      "proofs": 0,
+      "trim_seconds": 0.161835,
+      "host_search_seconds": 0.0,
+      "recovery_seconds": 0.0,
+      "fallback_seconds": 0.642505,
+      "graph_seconds": 0.805602,
+      "SeedA_profile": {
+        "nonce": 75,
+        "capacity": 34048,
+        "min": 32312,
+        "p50": 33152,
+        "p95": 33448,
+        "p99": 33568,
+        "max": 34084,
+        "overflowed_buckets": 1,
+        "excess_reservations": 36,
+        "total_reservations": 543162292
+      }
+    },
+    "168": {
+      "mask": 2,
+      "survivors": 131401,
+      "proofs": 0,
+      "trim_seconds": 0.168551,
+      "host_search_seconds": 0.0,
+      "recovery_seconds": 0.0,
+      "fallback_seconds": 0.652138,
+      "graph_seconds": 0.831135,
+      "SeedA_profile": {
+        "nonce": 168,
+        "capacity": 34048,
+        "min": 32412,
+        "p50": 33152,
+        "p95": 33448,
+        "p99": 33572,
+        "max": 34064,
+        "overflowed_buckets": 1,
+        "excess_reservations": 16,
+        "total_reservations": 543163260
+      }
+    }
+  },
+  "matching_50pass_tail_counts": [
+    {
+      "nonce": 41,
+      "survivors": 780504
+    },
+    {
+      "nonce": 42,
+      "survivors": 777407
+    },
+    {
+      "nonce": 43,
+      "survivors": 765078
+    },
+    {
+      "nonce": 44,
+      "survivors": 779579
+    }
+  ],
+  "bucket_profile": {
+    "scope": "A separate trace of 0\u201395. 4096 reserved counts per recorded stage per graph.",
+    "tail_counts_and_proofs_match_unprofiled": true,
+    "stages": {
+      "SeedA": {
+        "observed_graphs": 96,
+        "capacity": 34048,
+        "minimum_observed": 32232,
+        "median_graph_p50": 33152.0,
+        "median_graph_p95": 33452.0,
+        "median_graph_p99": 33576.0,
+        "maximum_observed": 34084,
+        "overflowed_buckets": 1,
+        "excess_reservations": 36
+      },
+      "SeedB": {
+        "observed_graphs": 95,
+        "capacity": 34048,
+        "minimum_observed": 32056,
+        "median_graph_p50": 32960,
+        "median_graph_p95": 33260,
+        "median_graph_p99": 33384,
+        "maximum_observed": 33880,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R0a": {
+        "observed_graphs": 95,
+        "capacity": 11264,
+        "minimum_observed": 9857,
+        "median_graph_p50": 10357,
+        "median_graph_p95": 10524,
+        "median_graph_p99": 10594,
+        "maximum_observed": 10865,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R0b": {
+        "observed_graphs": 95,
+        "capacity": 11264,
+        "minimum_observed": 9860,
+        "median_graph_p50": 10356,
+        "median_graph_p95": 10524,
+        "median_graph_p99": 10594,
+        "maximum_observed": 10860,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R1": {
+        "observed_graphs": 95,
+        "capacity": 11264,
+        "minimum_observed": 9150,
+        "median_graph_p50": 9705,
+        "median_graph_p95": 9901,
+        "median_graph_p99": 9982,
+        "maximum_observed": 10282,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R2": {
+        "observed_graphs": 95,
+        "capacity": 8512,
+        "minimum_observed": 5283,
+        "median_graph_p50": 5743,
+        "median_graph_p95": 5902,
+        "median_graph_p99": 5969,
+        "maximum_observed": 6205,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R3": {
+        "observed_graphs": 95,
+        "capacity": 5632,
+        "minimum_observed": 3433,
+        "median_graph_p50": 3825,
+        "median_graph_p95": 3959,
+        "median_graph_p99": 4016,
+        "maximum_observed": 4218,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      },
+      "R49": {
+        "observed_graphs": 95,
+        "capacity": 5632,
+        "minimum_observed": 7,
+        "median_graph_p50": 47,
+        "median_graph_p95": 64,
+        "median_graph_p99": 71,
+        "maximum_observed": 110,
+        "overflowed_buckets": 0,
+        "excess_reservations": 0
+      }
+    }
+  },
+  "historical_mainnet_fixture_gate": "open"
+}

@@ -1,0 +1,487 @@
+diff --git a/compress.hpp b/compress.hpp
+index 919ebdf..dcd488e 100644
+--- a/compress.hpp
++++ b/compress.hpp
+@@ -16,8 +16,11 @@ public:
+   word_t MASK;
+   word_t MASK2;
+   word_t nnodes;
+-  const word_t NIL = ~(word_t)0;
+-  word_t *nodes;
++  // Keep the full endpoint and dense ID. The old word_t packing truncated
++  // high endpoint bits, so a collided probe chain could alias two nodes.
++  using entry_t = uint64_t;
++  static constexpr entry_t EMPTY = UINT64_MAX;
++  entry_t *nodes;
+   // slots[i] is the hash slot holding id i, so reset_sparse() can clear
+   // only the slots used since the last reset. Never part of the shared
+   // bytes() layout.
+@@ -33,7 +36,7 @@ public:
+     SIZEBITS = NODEBITS-compressbits;
+     SIZE = (word_t)1 << SIZEBITS;
+     SIZE2 = (word_t)2 << SIZEBITS;
+-    nodes = new (bytes) word_t[SIZE2];
++    nodes = new (bytes) entry_t[SIZE2];
+     slots = new word_t[SIZE];
+     sharedmem = true;
+     MASK = SIZE-1;
+@@ -46,7 +49,7 @@ public:
+     SIZEBITS = NODEBITS-compressbits;
+     SIZE = (word_t)1 << SIZEBITS;
+     SIZE2 = (word_t)2 << SIZEBITS;
+-    nodes = new word_t[SIZE2];
++    nodes = new entry_t[SIZE2];
+     slots = new word_t[SIZE];
+     sharedmem = false;
+     MASK = SIZE-1;
+@@ -64,11 +67,11 @@ public:
+   }
+ 
+   uint64_t bytes() {
+-    return (sizeof(word_t)*(size_t)SIZE2);
++    return (sizeof(entry_t)*(size_t)SIZE2);
+   }
+ 
+   void reset() {
+-    memset(nodes, (char)NIL, (sizeof(word_t)*(size_t)SIZE2));
++    memset(nodes, 0xff, (sizeof(entry_t)*(size_t)SIZE2));
+     nnodes = 0;
+   }
+ 
+@@ -76,7 +79,7 @@ public:
+   // be fully cleared once by reset().
+   void reset_sparse() {
+     for (word_t i = 0; i < nnodes; i++)
+-      nodes[slots[i]] = NIL;
++      nodes[slots[i]] = EMPTY;
+     nnodes = 0;
+   }
+ 
+@@ -85,21 +88,23 @@ public:
+     // replayed out of range by reset_sparse). Trimmed nodes are already
+     // below 2^NODEBITS, so for them this changes nothing.
+     word_t ui = (u >> SHIFTBITS) & MASK2;
+-    for (; ; ui = (ui+1) & MASK2) {
+-      word_t cu = nodes[ui];
+-      if (cu == NIL) {
++    const entry_t key = entry_t{u} << SIZEBITS;
++    for (unsigned probe = 0; probe < 256 && probe < SIZE2; ++probe, ui = (ui+1) & MASK2) {
++      const entry_t cu = nodes[ui];
++      if (cu == EMPTY) {
+         if (nnodes >= SIZE) {
+-          fprintf(stderr, "NODE OVERFLOW at %x\n", u);
+-          overflows++;
+-          return 0;
++          ++overflows;
++          return ~(word_t)0;
+         }
+-        nodes[ui] = u << SIZEBITS | nnodes;
++        nodes[ui] = key | nnodes;
+         slots[nnodes] = ui;
+         return nnodes++;
+       }
+-      if ((cu & ~MASK) == u << SIZEBITS) {
+-        return cu & MASK;
++      if ((cu >> SIZEBITS) == u) {
++        return static_cast<word_t>(cu) & MASK;
+       }
+     }
++    ++overflows;
++    return ~(word_t)0;
+   }
+ };
+diff --git a/graph.hpp b/graph.hpp
+index 255fa08..3762f3d 100644
+--- a/graph.hpp
++++ b/graph.hpp
+@@ -42,6 +42,9 @@ public:
+   u32 MAXSOLS;
+   proof *sols;
+   u32 nsols;
++  static constexpr uint64_t SEARCH_LIMIT = 16'000'000;
++  uint64_t steps_left;
++  bool search_limited;
+ 
+   graph(word_t maxedges, word_t maxnodes, u32 maxsols) : visited(2*maxnodes) {
+     MAXEDGES = maxedges;
+@@ -175,6 +178,8 @@ public:
+ 
+   void resetcounts() {
+     nlinks = nsols = 0;
++    steps_left = SEARCH_LIMIT;
++    search_limited = false;
+     // visited has entries set only during cycles() call
+   }
+ 
+@@ -221,6 +226,11 @@ public:
+ 
+   void cycles_with_link(u32 len, word_t u, word_t dest) {
+     // printf("cycles_with_link(%d, %x, %x)\n", len, u, dest);
++    if (steps_left == 0) {
++      search_limited = true;
++      return;
++    }
++    --steps_left;
+     if (visited.test(u))
+       return;
+     if (u == dest) {
+@@ -238,7 +248,7 @@ public:
+     word_t au1 = adjlist[u];
+     if (au1 != NIL) {
+       visited.set(u);
+-      for (; au1 != NIL; au1 = links[au1].next) {
++      for (; au1 != NIL && !search_limited && nsols < MAXSOLS; au1 = links[au1].next) {
+         sols[nsols][len] = au1/2;
+         cycles_with_link(len+1, links[au1 ^ 1].to, dest);
+       }
+@@ -280,6 +290,9 @@ public:
+   }
+ 
+   void add_compress_edge(word_t u, word_t v) {
+-    add_edge(compressu->compress(u), compressv->compress(v));
++    const auto ui = compressu->compress(u);
++    const auto vi = compressv->compress(v);
++    if (ui != NIL && vi != NIL)
++      add_edge(ui, vi);
+   }
+ };
+diff --git a/mean_c29.cu b/mean_c29.cu
+index 2204be2..ca40835 100644
+--- a/mean_c29.cu
++++ b/mean_c29.cu
+@@ -204,7 +204,10 @@ __device__ unsigned x10_trim_fault;
+ enum X10Fault : unsigned {
+   X10_SEEDA_SHARED = 1u, X10_SEEDA_BUCKET = 2u,
+   X10_SEEDB_SHARED = 4u, X10_SEEDB_BUCKET = 8u,
+-  X10_ROUND_BUCKET = 16u, X10_TAIL_CAPACITY = 32u
++  X10_ROUND_BUCKET = 16u, X10_TAIL_CAPACITY = 32u,
++  X10_COMPRESSOR = 64u, X10_CANDIDATE_LIMIT = 128u, X10_SEARCH_LIMIT = 256u,
++  X10_RECOVERY_MISSING = 512u, X10_RECOVERY_AMBIGUOUS = 1024u,
++  X10_INVALID_PROOF = 2048u, X10_INVALID_TAIL = 4096u, X10_EMPTY_TAIL = 8192u
+ };
+ 
+ __device__ void x10_flag_trim_fault(X10Fault fault) {
+@@ -986,9 +989,13 @@ __global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, u32 *in
+   const int nthreads = blockDim.x * gridDim.x;
+   const int loops = NEDGES / nthreads;
+   __shared__ u32 nonces[PROOFSIZE];
++  __shared__ u32 matches[PROOFSIZE];
+   u64 buf[EDGE_BLOCK_SIZE];
+ 
+-  if (lid < PROOFSIZE) nonces[lid] = UINT32_MAX;
++  if (lid < PROOFSIZE) {
++    nonces[lid] = UINT32_MAX;
++    matches[lid] = 0;
++  }
+   __syncthreads();
+   for (int blk = 0; blk < loops; blk += EDGE_BLOCK_SIZE) {
+     u32 nonce0 = gid * loops + blk;
+@@ -1000,14 +1007,17 @@ __global__ void Recovery(const siphash_keys sipkeys, ulonglong4 *buffer, u32 *in
+       for (int p = 0; p < PROOFSIZE; p++) { //YO
+         if (recoveredges[p].x == u && recoveredges[p].y == v) {
+           atomicMin(&nonces[p], nonce0 + i);
++          atomicAdd(&matches[p], 1);
+         }
+       }
+     }
+   }
+   __syncthreads();
+   if (lid < PROOFSIZE) {
+-    if (nonces[lid] != UINT32_MAX)
++    if (matches[lid]) {
+       atomicMin(&indexes[lid], nonces[lid]);
++      atomicAdd(&indexes[PROOFSIZE + lid], matches[lid]);
++    }
+   }
+ }
+ 
+@@ -1056,6 +1066,9 @@ struct edgetrimmer {
+   siphash_keys sipkeys;
+   bool abort = false;
+   bool initsuccess = false;
++  bool x10_profile_buckets = false;
++  u32 x10_nonce = 0;
++  unsigned x10_capacity_fault = 0;
+   // All trim, edge copy and recovery work goes to this stream. It stays 0,
+   // the calling thread's default stream, unless TRIM_CUDA_GRAPH is set.
+   cudaStream_t stream = 0;
+@@ -1151,9 +1164,48 @@ struct edgetrimmer {
+     trim_error = cudaMemcpy(&nedges, src, sizeof(u32), cudaMemcpyDeviceToHost);
+ #endif
+   }
++  bool x10_zero_indexes(u32 *indexes) {
++    if (trim_error == cudaSuccess)
++      trim_error = cudaPeekAtLastError();
++    if (trim_error == cudaSuccess)
++      trim_error = memset_zero(indexes, indexesSize);
++    return trim_error == cudaSuccess;
++  }
++
++  bool x10_check_capacity() {
++    trim_error = cudaPeekAtLastError();
++    if (trim_error != cudaSuccess)
++      return false;
++    trim_error = cudaMemcpyFromSymbol(&x10_capacity_fault, x10_trim_fault, sizeof(x10_capacity_fault));
++    return trim_error == cudaSuccess && x10_capacity_fault == 0;
++  }
++
++  void x10_bucket_snapshot(const char *stage, const u32 *counts, u32 cap) {
++    if (!x10_profile_buckets || trim_error != cudaSuccess)
++      return;
++    u32 buckets[NX2];
++    trim_error = copy_to_host(buckets, counts, sizeof(buckets));
++    if (trim_error != cudaSuccess)
++      return;
++    std::sort(buckets, buckets + NX2);
++    unsigned over = 0;
++    u64 excess = 0, total = 0;
++    for (u32 demand : buckets) {
++      total += demand;
++      if (demand > cap) {
++        ++over;
++        excess += demand - cap;
++      }
++    }
++    printf("bucket %u %s %u %u %u %u %u %u %u %llu %llu\n", x10_nonce, stage, cap,
++           buckets[0], buckets[NX2 / 2], buckets[NX2 * 95 / 100], buckets[NX2 * 99 / 100],
++           buckets[NX2 - 1], over, (unsigned long long)excess, (unsigned long long)total);
++  }
++
+   u32 trim() {
+     nedges = 0;
+     trim_error = cudaSuccess;
++    x10_capacity_fault = 0;
+     u32 qA = 0;
+     u32 qE = 0;
+ #if TRIM_STAGE_TIMING
+@@ -1189,13 +1241,14 @@ struct edgetrimmer {
+ #endif
+ #if SQUASH_OUTPUT
+     TARI_TIMING_BEGIN();
+-    memset_zero(indexesE[1], indexesSize);
++    if (!x10_zero_indexes(indexesE[1])) return false;
+     SeedA<EDGES_A><<<tp.genA.blocks, tp.genA.tpb, 0, stream>>>(sipkeys, (ulonglong4*)bufferAB, indexesE[1]);
+     TARI_TIMING_END(timingSeedA);
+-    if (abort) return false;
++    x10_bucket_snapshot("SeedA", indexesE[1], EDGES_A);
++    if (trim_error != cudaSuccess || !x10_check_capacity() || abort) return false;
+ 
+     TARI_TIMING_BEGIN();
+-    memset_zero(indexesE[0], indexesSize);
++    if (!x10_zero_indexes(indexesE[0])) return false;
+     qA = sizeA/NA;
+     qE = NX2 / NA;
+     for (u32 i = 0; i < NA; i++) {
+@@ -1203,6 +1256,8 @@ struct edgetrimmer {
+       if (abort) return false;
+     }
+     TARI_TIMING_END(timingSeedB);
++    x10_bucket_snapshot("SeedB", indexesE[0], EDGES_A);
++    if (trim_error != cudaSuccess || !x10_check_capacity() || abort) return false;
+ #else
+     cudaEvent_t start, stop;
+     checkCudaErrors(cudaEventCreate(&start)); checkCudaErrors(cudaEventCreate(&stop));
+@@ -1241,7 +1296,8 @@ struct edgetrimmer {
+     // Returns false if aborted.
+     auto rounds = [&]() -> bool {
+     TARI_ROUND_TIMING_BEGIN();
+-    for (u32 i = 0; i < NB; i++) memset_zero(indexesE[1+i], indexesSize);
++    for (u32 i = 0; i < NB; i++)
++      if (!x10_zero_indexes(indexesE[1+i])) return false;
+ 
+     qA = sizeA/NB;
+     const size_t qB = sizeB/NB;
+@@ -1255,29 +1311,34 @@ struct edgetrimmer {
+       if (abort) return false;
+     }
+     TARI_ROUND_TIMING_END(timingRound0);
++    x10_bucket_snapshot("R0a", indexesE[1], EDGES_B / NB);
++    x10_bucket_snapshot("R0b", indexesE[2], EDGES_B / NB);
+ 
+     TARI_ROUND_TIMING_BEGIN();
+-    memset_zero(indexesE[0], indexesSize);
++    if (!x10_zero_indexes(indexesE[0])) return false;
+ 
+     Round<NB, EDGES_B/NB, EDGES_B/2, 1, !SKIP_LATE_NULL_CHECKS><<<tp.trim.blocks, ROUND1_TPB ? ROUND1_TPB : tp.trim.tpb, 0, stream>>>((const uint2 *)bufferB, (uint2 *)bufferA, indexesE[1], indexesE[0]); // to .296
+     if (abort) return false;
+     TARI_ROUND_TIMING_END(timingRound1);
++    x10_bucket_snapshot("R1", indexesE[0], EDGES_B / 2);
+ 
+     TARI_ROUND_TIMING_BEGIN();
+-    memset_zero(indexesE[1], indexesSize);
++    if (!x10_zero_indexes(indexesE[1])) return false;
+ 
+     Round<1, EDGES_B/2, EDGES_A/4, 0, !SKIP_LATE_NULL_CHECKS, LATE_ROUND_SELF_ZERO_IDX><<<tp.trim.blocks, ROUND23_TPB ? ROUND23_TPB : tp.trim.tpb, 0, stream>>>((const uint2 *)bufferA, (uint2 *)bufferB, indexesE[0], indexesE[1]); // to .176
+     if (abort) return false;
+     TARI_ROUND_TIMING_END(timingRound2);
++    x10_bucket_snapshot("R2", indexesE[1], EDGES_A / 4);
+ 
+     TARI_ROUND_TIMING_BEGIN();
+ #if !LATE_ROUND_SELF_ZERO_IDX
+-    memset_zero(indexesE[0], indexesSize);
++    if (!x10_zero_indexes(indexesE[0])) return false;
+ #endif // else Round 2 zeroed indexesE[0], its source
+ 
+     Round<1, EDGES_A/4, EDGES_B/4, 1, !SKIP_LATE_NULL_CHECKS, LATE_ROUND_SELF_ZERO_IDX><<<tp.trim.blocks, ROUND23_TPB ? ROUND23_TPB : tp.trim.tpb, 0, stream>>>((const uint2 *)bufferB, (uint2 *)bufferA, indexesE[1], indexesE[0]); // to .117
+     if (abort) return false;
+     TARI_ROUND_TIMING_END(timingRound3);
++    x10_bucket_snapshot("R3", indexesE[0], EDGES_B / 4);
+ 
+ #if !SQUASH_OUTPUT
+     cudaDeviceSynchronize();
+@@ -1290,7 +1351,7 @@ struct edgetrimmer {
+     // each second late round indexesE[1] again.
+     for (int round = 4; round < tp.ntrims; round += 2) {
+ #if !LATE_ROUND_SELF_ZERO_IDX
+-      memset_zero(indexesE[1], indexesSize);
++      if (!x10_zero_indexes(indexesE[1])) return false;
+ #endif
+ #if LATE_ROUND_BPB > 1
+       RoundMulti<EDGES_B/4, EDGES_B/4, 0, !SKIP_LATE_NULL_CHECKS, LATE_ROUND_BPB, LATE_ROUND_SELF_ZERO_IDX><<<tp.trim.blocks / LATE_ROUND_BPB, ROUND_LATE_TPB ? ROUND_LATE_TPB : tp.trim.tpb, LATE_ROUND_MULTI_SMEM, stream>>>((const uint2 *)bufferA, (uint2 *)bufferB, indexesE[0], indexesE[1]);
+@@ -1301,7 +1362,7 @@ struct edgetrimmer {
+ #if FUSE_FINAL_TAIL_CURRENT
+       if (round + 2 >= tp.ntrims) {
+ #if !LATE_ROUND_SELF_ZERO_IDX
+-        memset_zero(indexesE[0], indexesSize);
++        if (!x10_zero_indexes(indexesE[0])) return false;
+ #endif
+         FusedFinalTail<EDGES_B/4><<<tp.trim.blocks, ROUND_LATE_TPB ? ROUND_LATE_TPB : tp.trim.tpb, 0, stream>>>((const uint2 *)bufferB, (uint2 *)bufferA, indexesE[1], indexesE[0]);
+         if (abort) return false;
+@@ -1309,7 +1370,7 @@ struct edgetrimmer {
+       }
+ #endif
+ #if !LATE_ROUND_SELF_ZERO_IDX
+-      memset_zero(indexesE[0], indexesSize);
++      if (!x10_zero_indexes(indexesE[0])) return false;
+ #endif
+ #if LATE_ROUND_BPB > 1
+       RoundMulti<EDGES_B/4, EDGES_B/4, 1, !SKIP_LATE_NULL_CHECKS, LATE_ROUND_BPB, LATE_ROUND_SELF_ZERO_IDX><<<tp.trim.blocks / LATE_ROUND_BPB, ROUND_LATE_TPB ? ROUND_LATE_TPB : tp.trim.tpb, LATE_ROUND_MULTI_SMEM, stream>>>((const uint2 *)bufferB, (uint2 *)bufferA, indexesE[1], indexesE[0]);
+@@ -1319,6 +1380,8 @@ struct edgetrimmer {
+       if (abort) return false;
+     }
+     TARI_ROUND_TIMING_END(timingLate);
++    x10_bucket_snapshot("R49", indexesE[0], EDGES_B / 4);
++    if (trim_error != cudaSuccess) return false;
+ 
+ #if FUSE_FINAL_TAIL_CURRENT
+     TARI_ROUND_TIMING_BEGIN();
+@@ -1327,14 +1390,17 @@ struct edgetrimmer {
+ #else
+     TARI_ROUND_TIMING_BEGIN();
+ #if !LATE_ROUND_SELF_ZERO_IDX
+-    memset_zero(indexesE[1], indexesSize);
++    if (!x10_zero_indexes(indexesE[1])) return false;
+ #endif // else the last reader of indexesE[1] (Round 3 or a late round) zeroed it
+ #if !SQUASH_OUTPUT
+     cudaDeviceSynchronize();
+ #endif
+     Tail<EDGES_B/4><<<tp.tail.blocks, tp.tail.tpb, 0, stream>>>((const uint2 *)bufferA, (uint2 *)bufferB, indexesE[0], indexesE[1]);
++    trim_error = cudaPeekAtLastError();
++    if (trim_error != cudaSuccess) return false;
+     copy_count(indexesE[1]);
+     TARI_ROUND_TIMING_END(timingTail);
++    if (trim_error != cudaSuccess || !x10_check_capacity()) return false;
+ #endif
+ #if !SQUASH_OUTPUT
+     cudaDeviceSynchronize();
+@@ -1419,6 +1485,7 @@ struct solver_ctx {
+   // graph reset, edge inserts and cycle finding, not the GPU recovery of
+   // any cycle found. Statistics only.
+   double last_host_search_sec = 0.0;
++  unsigned x10_search_fault = 0;
+ #if RECOVERY_SMALL_OUTPUT
+   u32 *recoverIndexes;
+ #endif
+@@ -1440,7 +1507,7 @@ struct solver_ctx {
+ #endif
+ #if RECOVERY_SMALL_OUTPUT
+     recoverIndexes = nullptr;
+-    checkCudaErrors_V(cudaMalloc((void **)&recoverIndexes, PROOFSIZE * sizeof(u32)));
++    checkCudaErrors_V(cudaMalloc((void **)&recoverIndexes, 2 * PROOFSIZE * sizeof(u32)));
+ #endif
+     mutatenonce = mutate_nonce;
+   }
+@@ -1463,11 +1530,28 @@ struct solver_ctx {
+ 
+   int findcycles_with_keys(uint2 *edges, u32 nedges, const siphash_keys &keys, std::vector<u32> &outSols) {
+     const auto search_start = std::chrono::steady_clock::now();
++    x10_search_fault = 0;
+     cg.reset();
+-    for (u32 i = 0; i < nedges; i++)
++    const auto prior_overflows = cg.compressu->overflows + cg.compressv->overflows;
++    for (u32 i = 0; i < nedges; i++) {
++      if (edges[i].x > EDGEMASK || edges[i].y > EDGEMASK) {
++        x10_search_fault = X10_INVALID_TAIL;
++        break;
++      }
+       cg.add_compress_edge(edges[i].x, edges[i].y);
++      if (cg.search_limited || cg.nsols == MAXSOLS)
++        break;
++    }
++    if (cg.compressu->overflows + cg.compressv->overflows != prior_overflows)
++      x10_search_fault |= X10_COMPRESSOR;
++    if (cg.search_limited)
++      x10_search_fault |= X10_SEARCH_LIMIT;
++    if (cg.nsols == MAXSOLS)
++      x10_search_fault |= X10_CANDIDATE_LIMIT;
+     last_host_search_sec = std::chrono::duration<double>(
+         std::chrono::steady_clock::now() - search_start).count();
++    if (x10_search_fault)
++      return cudaSuccess;
+     for (u32 s = 0 ;s < cg.nsols; s++) {
+       // print_log("Solution");
+       for (u32 j = 0; j < PROOFSIZE; j++) {
+@@ -1491,24 +1575,27 @@ struct solver_ctx {
+ #if RECOVERY_SMALL_OUTPUT
+       if (rc == cudaSuccess)
+         rc = cudaMemsetAsync(recoverIndexes, 0xff, PROOFSIZE * sizeof(u32), trimmer.stream);
++      if (rc == cudaSuccess)
++        rc = cudaMemsetAsync(recoverIndexes + PROOFSIZE, 0, PROOFSIZE * sizeof(u32), trimmer.stream);
+       if (rc == cudaSuccess) {
+         Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, recoverIndexes);
+         rc = cudaGetLastError();
+       }
+-      if (rc == cudaSuccess)
+-        rc = trimmer.copy_to_host(&outSols[solbase], recoverIndexes,
+-                                  PROOFSIZE * sizeof(u32));
++      const u32 *recovery_result = recoverIndexes;
+ #else
+       if (rc == cudaSuccess)
+         rc = cudaMemsetAsync(trimmer.indexesE[1], 0xff, PROOFSIZE * sizeof(u32), trimmer.stream);
++      if (rc == cudaSuccess)
++        rc = cudaMemsetAsync(trimmer.indexesE[1] + PROOFSIZE, 0, PROOFSIZE * sizeof(u32), trimmer.stream);
+       if (rc == cudaSuccess) {
+         Recovery<<<trimmer.tp.recover.blocks, trimmer.tp.recover.tpb, 0, trimmer.stream>>>(keys, (ulonglong4*)trimmer.bufferA, trimmer.indexesE[1]);
+         rc = cudaGetLastError();
+       }
+-      if (rc == cudaSuccess)
+-        rc = trimmer.copy_to_host(&outSols[solbase], trimmer.indexesE[1],
+-                                  PROOFSIZE * sizeof(u32));
++      const u32 *recovery_result = trimmer.indexesE[1];
+ #endif
++      u32 recovered[2 * PROOFSIZE];
++      if (rc == cudaSuccess)
++        rc = trimmer.copy_to_host(recovered, recovery_result, sizeof(recovered));
+       // Recovery uses the trimmer's stream (the calling thread's default
+       // stream unless TRIM_CUDA_GRAPH). Synchronizing only that stream
+       // preserves overlap with trims running in other host threads.
+@@ -1518,7 +1605,18 @@ struct solver_ctx {
+         outSols.resize(solbase);
+         return gpuAssert(rc, __FILE__, __LINE__);
+       }
+-      qsort(&outSols[solbase], PROOFSIZE, sizeof(u32), cg.nonce_cmp);
++      for (u32 j = 0; j < PROOFSIZE; ++j) {
++        if (!recovered[PROOFSIZE + j] || recovered[j] >= NEDGES)
++          x10_search_fault |= X10_RECOVERY_MISSING;
++        if (recovered[PROOFSIZE + j] > 1)
++          x10_search_fault |= X10_RECOVERY_AMBIGUOUS;
++      }
++      if (x10_search_fault) {
++        outSols.clear();
++        return cudaSuccess;
++      }
++      std::sort(recovered, recovered + PROOFSIZE);
++      std::copy_n(recovered, PROOFSIZE, &outSols[solbase]);
+     }
+     return 0;
+   }

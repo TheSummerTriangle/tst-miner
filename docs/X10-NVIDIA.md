@@ -205,8 +205,10 @@ build_solver.bat sm_86 reference
 bin\validation\tari_c29_solver_sm_86_reference.exe --count 96 --nonce 0 --pipeline 1 --recall-jsonl reference.jsonl
 ```
 
-Use a separate extended checkout for the Swap adaptation. From the TST tree
-with `TARI_SOURCE` set to that checkout, apply the patch and build:
+The following commands reproduce X10.1 at TST commit `de4348e`. For the
+current experimental solver and same-job V2 fallback, see [X10.2](X10-EXACT.md).
+Use a separate extended checkout for the X10.1 adapter and set `TARI_SOURCE`
+to that checkout.
 
 ```bat
 git -C "%TARI_SOURCE%" apply "%CD%\research\x10\x10-guards.patch"
