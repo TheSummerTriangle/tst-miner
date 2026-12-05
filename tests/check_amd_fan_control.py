@@ -19,7 +19,7 @@ class FanTests(unittest.TestCase):
         self.assertEqual(fan.curve(dict(edge=50,junction=90,mem=60)),255)
         self.assertEqual(fan.curve(dict(edge=50,junction=60,mem=80)),255)
     def test_quantized_readback_accepted(self):
-        # Write/readback pairs measured on Deneb's 1002:687f (Linux 7.0 amdgpu).
+        # Write/readback pairs measured on the development 1002:687f (Linux 7.0 amdgpu).
         for written, observed in ((102,102),(110,109),(128,126),(153,153),(179,177),
                                   (204,204),(230,228),(255,255),(200,198),(140,139)):
             self.assertTrue(fan.readback_ok(written,observed))
@@ -34,6 +34,54 @@ class FanTests(unittest.TestCase):
             (device/'vendor').write_text('0x1002');(device/'device').write_text('0x6863')
             with self.assertRaises(ValueError):fan.identify(device.name,root)
             with self.assertRaises(ValueError):fan.identify('../etc',root)
+    def fake_device(self,root,device_id='0x687f'):
+        device=root/'0000:08:00.0';device.mkdir()
+        (device/'vendor').write_text('0x1002');(device/'device').write_text(device_id)
+        (root/'drivers'/'amdgpu').mkdir(parents=True);(root/'drivers'/'vfio-pci').mkdir()
+        return device
+    def attach(self,device,root,driver='amdgpu',files=('name','pwm1','pwm1_enable','fan1_input')):
+        (device/'driver').symlink_to(root/'drivers'/driver)
+        hwmon=device/'hwmon'/'hwmon3';hwmon.mkdir(parents=True)
+        for name in files:(hwmon/name).write_text('amdgpu' if name=='name' else '2')
+        return hwmon
+    def waiter(self,root,timeout=120,on_poll=None):
+        clock={'t':0.0,'polls':0}
+        def sleep(seconds):
+            clock['t']+=seconds;clock['polls']+=1
+            if on_poll:on_poll(clock['polls'])
+        result=lambda:fan.wait_ready('0000:08:00.0',timeout,root,clock=lambda:clock['t'],sleep=sleep)
+        return result,clock
+    def test_waits_for_driver_and_hwmon_then_proceeds(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);device=self.fake_device(root);found={}
+            def boot(polls):  # amdgpu binds after ~5 s, as measured at boot on the development host
+                if polls==10:found['hwmon']=self.attach(device,root)
+            ready,clock=self.waiter(root,on_poll=boot)
+            self.assertEqual(ready(),found['hwmon']);self.assertEqual(clock['polls'],10)
+    def test_incomplete_hwmon_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);device=self.fake_device(root);hwmon=self.attach(device,root,files=('name',))
+            def late(polls):
+                if polls==3:
+                    for name in ('pwm1','pwm1_enable','fan1_input'):(hwmon/name).write_text('2')
+            ready,clock=self.waiter(root,on_poll=late)
+            self.assertEqual(ready(),hwmon);self.assertEqual(clock['polls'],3)
+    def test_readiness_is_bounded(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);self.fake_device(root)
+            ready,clock=self.waiter(root,timeout=30)
+            with self.assertRaisesRegex(TimeoutError,'not ready after 30 s: no driver bound'):ready()
+            self.assertLessEqual(clock['t'],30+fan.READY_POLL)
+    def test_genuine_failures_are_not_retried(self):
+        for case in ('frontier','vfio','two_hwmons'):
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d);device=self.fake_device(root,'0x6863' if case=='frontier' else '0x687f')
+                if case=='vfio':self.attach(device,root,driver='vfio-pci')
+                if case=='two_hwmons':
+                    self.attach(device,root);extra=device/'hwmon'/'hwmon4';extra.mkdir();(extra/'name').write_text('amdgpu')
+                ready,clock=self.waiter(root)
+                with self.assertRaises(ValueError):ready()
+                self.assertEqual(clock['polls'],0,case)
     def test_atomic_status(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'status.json';fan.publish(path,dict(healthy=True))

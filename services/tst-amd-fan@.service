@@ -2,8 +2,9 @@
 [Unit]
 Description=TST independent Vega 56/64 fan controller (%I)
 After=systemd-modules-load.service
-# Bounded retries: boot-time hwmon registration races retry every 3 s, but a
-# controller that keeps failing is left stopped with firmware fan control restored.
+# The controller waits up to 120 s for amdgpu/hwmon at boot (firmware fan control
+# meanwhile). Bounded retries for runtime failures; a device that never became
+# ready (exit 69) is left failed with firmware fan control.
 StartLimitIntervalSec=600
 StartLimitBurst=10
 
@@ -15,6 +16,7 @@ RuntimeDirectory=tst-amd-fan
 RuntimeDirectoryMode=0755
 Restart=on-failure
 RestartSec=3
+RestartPreventExitStatus=69
 TimeoutStopSec=5
 NoNewPrivileges=yes
 ProtectHome=yes

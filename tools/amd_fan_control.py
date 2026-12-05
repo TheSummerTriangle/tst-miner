@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sys
 import time
 
 LABELS = ('edge', 'junction', 'mem')
@@ -25,6 +26,18 @@ PWM_READBACK_TOLERANCE = 3
 # Consecutive out-of-tolerance readbacks (one per second) before abandoning manual
 # control and restoring firmware automatic mode via the normal exit path.
 PWM_MISMATCH_LIMIT = 5
+# At boot the unit can start before amdgpu has bound the device and registered
+# its hwmon (measured ~5 s on the development host). Wait a bounded time without touching the
+# fan, which stays under firmware automatic control until ownership is taken.
+READY_TIMEOUT = 120.0
+READY_POLL = 0.5
+# Exit status when the device never became ready; the unit's
+# RestartPreventExitStatus leaves it failed rather than retrying forever.
+EX_UNAVAILABLE = 69
+
+
+class DeviceNotReady(Exception):
+    """Transient initialisation state: device, driver or hwmon not registered yet."""
 
 
 def curve(temperatures):
@@ -39,15 +52,57 @@ def curve(temperatures):
 
 
 def identify(pci_bus, root=Path('/sys/bus/pci/devices')):
+    """Fan hwmon of the PCI-identified Vega 56/64.
+
+    Raises DeviceNotReady for states that resolve during driver initialisation
+    and ValueError for genuine misconfiguration, which is never retried.
+    """
     if not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]', pci_bus):
         raise ValueError('canonical PCI domain:bus:device.function required')
     device = root / pci_bus
-    if ((device / 'vendor').read_text().strip(), (device / 'device').read_text().strip()) != ('0x1002', '0x687f'):
+    try:
+        ids = ((device / 'vendor').read_text().strip(), (device / 'device').read_text().strip())
+    except FileNotFoundError:
+        raise DeviceNotReady('PCI device not present') from None
+    if ids != ('0x1002', '0x687f'):
         raise ValueError('only Vega 56/64 device 1002:687f is permitted; Frontier prohibited')
-    hwmons = [h for h in (device / 'hwmon').glob('hwmon*') if (h / 'name').read_text().strip() == 'amdgpu']
+    driver = device / 'driver'
+    if not driver.exists():
+        raise DeviceNotReady('no driver bound')
+    if driver.resolve().name != 'amdgpu':
+        raise ValueError(f'device bound to {driver.resolve().name}, not amdgpu')
+    try:
+        hwmons = [h for h in (device / 'hwmon').glob('hwmon*') if (h / 'name').read_text().strip() == 'amdgpu']
+    except FileNotFoundError:
+        raise DeviceNotReady('amdgpu hwmon registering') from None
+    if not hwmons:
+        raise DeviceNotReady('amdgpu hwmon not registered')
     if len(hwmons) != 1:
         raise ValueError('one AMD hwmon required')
+    missing = [n for n in ('pwm1', 'pwm1_enable', 'fan1_input') if not (hwmons[0] / n).exists()]
+    if missing:
+        raise DeviceNotReady('hwmon fan interface incomplete: ' + ', '.join(missing))
     return hwmons[0]
+
+
+def wait_ready(pci_bus, timeout=READY_TIMEOUT, root=Path('/sys/bus/pci/devices'),
+               clock=time.monotonic, sleep=time.sleep, poll=READY_POLL):
+    """identify() with a bounded wait for driver/hwmon initialisation."""
+    start, reason = clock(), None
+    while True:
+        try:
+            hwmon = identify(pci_bus, root)
+        except DeviceNotReady as error:
+            if reason is None:
+                print(f'{pci_bus}: waiting for device ({error}); firmware fan control unchanged', flush=True)
+            reason = str(error)
+            if clock() - start >= timeout:
+                raise TimeoutError(f'{pci_bus} not ready after {timeout:.0f} s: {reason}') from None
+            sleep(poll)
+            continue
+        if reason is not None:
+            print(f'{pci_bus}: device ready after {clock() - start:.1f} s', flush=True)
+        return hwmon
 
 
 def sensors(hwmon):
@@ -108,15 +163,21 @@ def main():
     mode.add_argument('--restore-auto', action='store_true')
     parser.add_argument('--pci-bus', required=True)
     parser.add_argument('--runtime-dir', type=Path, default=Path('/run/tst-amd-fan'))
+    parser.add_argument('--ready-timeout', type=float, default=READY_TIMEOUT)
     args = parser.parse_args()
-    hwmon = identify(args.pci_bus)
+    if not 0 < args.ready_timeout <= 600:
+        parser.error('--ready-timeout must be within (0, 600] seconds')
+    # Validate the identity before waiting so misconfiguration fails at once.
+    hwmon = None if args.restore_auto else wait_ready(args.pci_bus, args.ready_timeout)
     args.runtime_dir.mkdir(parents=True, exist_ok=True)
     with (args.runtime_dir / (args.pci_bus + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         marker=args.runtime_dir/(args.pci_bus+'.owner.json')
         status=args.runtime_dir/(args.pci_bus+'.json')
         if args.restore_auto:
-            restore_owned(hwmon,marker,status,args.pci_bus)
+            # Nothing owned (e.g. --run never became ready): no hardware access needed.
+            if marker.exists():
+                restore_owned(identify(args.pci_bus),marker,status,args.pci_bus)
             return 0
         found = sensors(hwmon)
         initial, _ = temperatures(found)  # fail before taking manual ownership
@@ -173,4 +234,8 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except TimeoutError as error:
+        print(f'ERROR: {error}', file=sys.stderr, flush=True)
+        raise SystemExit(EX_UNAVAILABLE)

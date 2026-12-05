@@ -32,7 +32,7 @@ not changed; physical emergency trips were not deliberately triggered.
 
 On AMDGPU Vega10 (`1002:687f`, Linux 7.0) `pwm1` reads back the live FDO duty
 register rescaled through `FMAX_DUTY100`, not the written value. Measured on
-Deneb's card: writes of 110, 128, 179, 230, 200 and 140 read back as 109, 126,
+the development card: writes of 110, 128, 179, 230, 200 and 140 read back as 109, 126,
 177, 228, 198 and 139; 102, 153, 204 and 255 round-trip exactly. The original
 strict equality check therefore raised `PWM readback mismatch` whenever the
 curve requested anything above 40%, so the controller crash-looped, falling back
@@ -44,6 +44,35 @@ consecutive mismatches it exits, which restores firmware automatic mode.
 `StartLimitBurst=10` per 600 s keeps a persistently failing controller stopped
 in firmware mode instead of flapping. The status file also publishes
 `controller`, `mode`, `pwm_readback` and `target_pct` for fleet telemetry.
+
+## Startup readiness
+
+At boot the unit can start before amdgpu has bound the device and registered its
+hwmon (about 5 s on the development host, observed as two `one AMD hwmon required`
+failures before a successful restart). `--run` now waits up to `--ready-timeout`
+(default 120 s, maximum 600 s) for the device, driver binding and the `pwm1`,
+`pwm1_enable` and `fan1_input` attributes, polling every 0.5 s. Nothing is written
+while waiting, so the fan stays under firmware automatic control until the
+controller takes ownership. One line is logged when waiting starts and one when the
+device becomes ready.
+
+Only initialisation states are waited for. A wrong vendor/device ID (including the
+Frontier Edition), a non-amdgpu driver, several amdgpu hwmons or an invalid PCI
+address fail immediately. If the device is not ready in time the controller exits
+with status 69; `RestartPreventExitStatus=69` leaves the unit failed, visibly, in
+firmware fan mode instead of retrying forever. `--restore-auto` needs no hardware
+access when this instance never took ownership.
+
+## Board identity
+
+The development card enumerates as `1002:687f` revision `c3` with board subsystem
+`1002:0b36`, whose name string reads "RX Vega64". Its operating characteristics
+are those of an RX Vega 56: KFD reports 224 SIMDs (**56 compute units**; a Vega 64
+has 64), the maximum memory clock is 800 MHz (Vega 64: 945 MHz), the maximum core
+clock is 1590 MHz and the default power cap is 165 W. Fleet telemetry therefore
+labels it by its reported compute units. The controller's identity check is by
+PCI ID and is unaffected; its firmware, compute units and 165 W power limit are
+not modified.
 
 ## Authorized installation and restoration
 
@@ -79,7 +108,8 @@ arms had PWM 102/255 and approximately 2,360–2,380 RPM, with fresh health chec
 throughout. The original Frontier inference process and fan service remained
 active. The installed script and service hashes matched repository source.
 
-Six CPU-only policy tests cover bounds/label validation, Frontier rejection,
-atomic status publication and supervisor rejection of stale, unhealthy, wrong
-identity, lost ownership and stalled-fan states. The Linux CTest entry never
+CPU-only policy tests cover bounds/label validation, Frontier rejection,
+quantised readback, bounded startup readiness (waiting, timeout and immediate
+failure on misconfiguration), atomic status publication and supervisor rejection
+of stale, unhealthy, wrong identity, lost ownership and stalled-fan states. The Linux CTest entry never
 writes hardware. [Safety receipt](../benchmarks/phase3c2-thermal-safety.json).
