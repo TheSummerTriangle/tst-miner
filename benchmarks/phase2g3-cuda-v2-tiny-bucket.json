@@ -1,0 +1,235 @@
+{
+ "phase": "2G.3 independent CUDA optimization research",
+ "base_commit": "07c6fbd (accepted warp-per-bucket tail trimming, phase 2G.2)",
+ "code_commit": "f9c6eb9 (register-resident __match_any_sync path for buckets n<=32 in tst_v2_trim_warp)",
+ "revert_commit": "1965371 (prototype removed from tree; reachable in branch history)",
+ "binary_sha256": {
+  "ctrl_warp_baseline": "4706360ba38a049742c203ca1cf6b9f3badef4a15fdcd1e0c470b19f290218d9",
+  "glm_tiny_bucket": "f13e3c7be1bdea8cf5a01911be166481ea71e891835c40b5c93537865ad852b4"
+ },
+ "hardware": "NVIDIA GeForce RTX 3080 12 GB, SM 8.6, Windows, driver 621.01, 350 W limit, CUDA 13.5 / MSVC Release, stock clocks",
+ "hypothesis": "2G.2 tail evidence: ~200 warp-kernel side passes at ~0.1 ms with 4-195 edges/bucket, per-bucket chain = count load, 1024-word shared clear, shared bitmap atomics, second global edge read, appends. A bucket of n<=32 fits one edge per lane, so exact degree>=2 classification is one __match_any_sync; this removes the shared clear, the shared atomics and the second global read for such buckets.",
+ "method": "Same as phase2g-cuda-v2-odd-stride.json / phase2g2-cuda-v2-trim-warp.json: 28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 rounds; window = completion 4..27 (23 graphs) from ~0.2 s stdout/sensor polling; boundary power interpolated, trapezoidal gross board energy; steady_gps is solver batch_summary; gen/rec averaged over the measured window. GPU confirmed idle before each process; 80 C thermal stop; 120 s watchdog.",
+ "method_note": "Screen s1 ran ctrl-first. Matched blocks m1-m3 were launched with an oversized order argument, so each executed three back-to-back glm/ctrl pairs under one tag pair; the retained telemetry is the final pair of each block. m4 restored order balance with a ctrl-first triple, likewise retaining its final pair. Five distinct matched pairs total; all ten processes supervised, all 280 graphs complete and field-identical between modes.",
+ "screening_pair": "s1",
+ "results": {
+  "s1-ctrl": {
+   "gps": 2.909131,
+   "mean_w": 246.63707,
+   "gpj": 0.011795,
+   "steady_gps": 2.919058,
+   "trim": 0.158332,
+   "gen": 0.103448,
+   "rec": 0.080648,
+   "peak_mib": 7886,
+   "max_temp": 39.31,
+   "complete": 28,
+   "cands": 0
+  },
+  "s1-glm": {
+   "gps": 2.956104,
+   "mean_w": 247.368339,
+   "gpj": 0.01195,
+   "steady_gps": 2.935048,
+   "trim": 0.156485,
+   "gen": 0.103601,
+   "rec": 0.080727,
+   "peak_mib": 7886,
+   "max_temp": 40,
+   "complete": 28,
+   "cands": 0
+  },
+  "m1-ctrl": {
+   "gps": 2.912647,
+   "mean_w": 252.007644,
+   "gpj": 0.011558,
+   "steady_gps": 2.906734,
+   "trim": 0.158551,
+   "gen": 0.104326,
+   "rec": 0.081226,
+   "peak_mib": 7886,
+   "max_temp": 47.72,
+   "complete": 28,
+   "cands": 0
+  },
+  "m1-glm": {
+   "gps": 2.88903,
+   "mean_w": 250.903324,
+   "gpj": 0.011515,
+   "steady_gps": 2.909226,
+   "trim": 0.15928,
+   "gen": 0.104304,
+   "rec": 0.080113,
+   "peak_mib": 7886,
+   "max_temp": 46.78,
+   "complete": 28,
+   "cands": 0
+  },
+  "m2-ctrl": {
+   "gps": 2.884723,
+   "mean_w": 255.988019,
+   "gpj": 0.011269,
+   "steady_gps": 2.906435,
+   "trim": 0.158918,
+   "gen": 0.10427,
+   "rec": 0.081025,
+   "peak_mib": 7886,
+   "max_temp": 50.12,
+   "complete": 28,
+   "cands": 0
+  },
+  "m2-glm": {
+   "gps": 2.912494,
+   "mean_w": 254.471877,
+   "gpj": 0.011445,
+   "steady_gps": 2.919183,
+   "trim": 0.157642,
+   "gen": 0.104236,
+   "rec": 0.080649,
+   "peak_mib": 7886,
+   "max_temp": 49.97,
+   "complete": 28,
+   "cands": 0
+  },
+  "m3-ctrl": {
+   "gps": 2.88352,
+   "mean_w": 256.113978,
+   "gpj": 0.011259,
+   "steady_gps": 2.917839,
+   "trim": 0.157863,
+   "gen": 0.104257,
+   "rec": 0.080686,
+   "peak_mib": 7886,
+   "max_temp": 50.72,
+   "complete": 28,
+   "cands": 0
+  },
+  "m3-glm": {
+   "gps": 2.899443,
+   "mean_w": 254.480613,
+   "gpj": 0.011394,
+   "steady_gps": 2.91529,
+   "trim": 0.15761,
+   "gen": 0.104248,
+   "rec": 0.08125,
+   "peak_mib": 7886,
+   "max_temp": 50.5,
+   "complete": 28,
+   "cands": 0
+  },
+  "m4-ctrl": {
+   "gps": 2.884874,
+   "mean_w": 256.574272,
+   "gpj": 0.011244,
+   "steady_gps": 2.930111,
+   "trim": 0.156986,
+   "gen": 0.104311,
+   "rec": 0.07996,
+   "peak_mib": 7886,
+   "max_temp": 50.94,
+   "complete": 28,
+   "cands": 0
+  },
+  "m4-glm": {
+   "gps": 2.892854,
+   "mean_w": 256.934647,
+   "gpj": 0.011259,
+   "steady_gps": 2.927675,
+   "trim": 0.156595,
+   "gen": 0.104263,
+   "rec": 0.080842,
+   "peak_mib": 7886,
+   "max_temp": 50.84,
+   "complete": 28,
+   "cands": 0
+  }
+ },
+ "aggregate_matched_pairs": {
+  "ctrl": {
+   "gps": 2.895,
+   "steady_gps": 2.916,
+   "mean_w": 253.46,
+   "gpj": 0.011425,
+   "trim": 0.15813,
+   "gen": 0.104122,
+   "rec": 0.080709,
+   "peak_mib": 7886,
+   "max_temp": 50.94
+  },
+  "tiny_bucket": {
+   "gps": 2.91,
+   "steady_gps": 2.9213,
+   "mean_w": 252.83,
+   "gpj": 0.011513,
+   "trim": 0.157523,
+   "gen": 0.10413,
+   "rec": 0.080716,
+   "peak_mib": 7886,
+   "max_temp": 50.84
+  }
+ },
+ "correctness": {
+  "native_reduced_v2_assertions": {
+   "glm_binary": 403,
+   "result": "pass"
+  },
+  "nonce41_full_differential": {
+   "edge_bits": 29,
+   "seed": 0,
+   "nonce": 41,
+   "ctrl_survivors": 132054,
+   "glm_survivors": 132054,
+   "proof": "identical 32-edge proof, equal to the retained seed-0 nonce-41 proof officially accepted in phase 2G.2",
+   "trim_passes": 128,
+   "peak_mib_both": 7886,
+   "after_mib": 0,
+   "result": "pass"
+  },
+  "benchmark_pair_graph_identity": {
+   "pairs": 5,
+   "graphs_per_pair": 28,
+   "fields": [
+    "nonce",
+    "status",
+    "survivors",
+    "trim_passes",
+    "graphs_completed",
+    "work_steps",
+    "candidates"
+   ],
+   "mismatches": 0,
+   "result": "pass"
+  },
+  "note": "Forced overflow, cancellation and stale-reuse cases are covered by the 403 native reduced assertions. The historical mainnet fixture gate remains OPEN. Compute Sanitizer was not run: the prototype was rejected and removed."
+ },
+ "pairs": {
+  "s1": {
+   "order": "ctrl-first"
+  },
+  "m1": {
+   "order": "glm-first"
+  },
+  "m2": {
+   "order": "glm-first"
+  },
+  "m3": {
+   "order": "glm-first"
+  },
+  "m4": {
+   "order": "ctrl-first"
+  }
+ },
+ "aggregate_delta_percent_glm_vs_ctrl": {
+  "gps": 0.518,
+  "steady_gps": 0.18,
+  "gpj": 0.767,
+  "trim": -0.384,
+  "gen": 0.008,
+  "rec": 0.009,
+  "pairs_gps_improved": 4,
+  "pairs_steady_improved": 3,
+  "pairs_trim_faster": 4,
+  "pairs_gpj_improved": 4
+ },
+ "decision": "Remove. Trim -0.38% mean (4/5 pairs) confirms the classification chain is real but worth only ~0.6 ms/graph; steady GPS +0.18% (3/5) and polled GPS +0.52% (4/5) are within the ~+/-3% polling uncertainty and far below the phase 2G.2 acceptance precedent (+1.53% steady, consistent in every pair). Generation/recovery unchanged as expected. Remaining late-pass cost is dominated by per-pass fixed overheads (launch/sync/memset chain, per-bucket count reads) and by buckets in the 33..256 range, not by the n<=32 classification chain. Prototype preserved at f9c6eb9 in branch history only."
+}
