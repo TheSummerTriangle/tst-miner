@@ -1,0 +1,221 @@
+{
+  "base_commit": "db65fe3 (accepted odd stride a98c914)",
+  "binary_sha256": {
+    "v2_odd_stride_control": "8b90b3510a31b543add93e479f27faa249961d624f9efc90edc74d84eb870da9",
+    "v2_trim_warp": "00f97b4be93a7eddeaa450762157ff8a4e91ae0669361ef4633b9732f08e4202"
+  },
+  "hardware": "RTX 3080 12 GB, SM 8.6, Windows, driver 621.01, 350 W limit, CUDA 13.5 / MSVC Release",
+  "bottleneck_evidence": {
+    "note": "single cold graph, accepted odd binary, --trim-rounds N (memory_limit status expected below 44 rounds)",
+    "trimming_seconds_by_passes": {
+      "2": 0.0776,
+      "4": 0.0979,
+      "8": 0.1177,
+      "16": 0.1342,
+      "32": 0.1413,
+      "64": 0.1483,
+      "128_steady": 0.164
+    },
+    "live_edges_after_round_nonce41": {
+      "1": 159006607,
+      "2": 62694873,
+      "4": 21288928,
+      "8": 6445366,
+      "16": 1810723,
+      "32": 488437,
+      "64": 132054
+    }
+  },
+  "screening_pair": "s1",
+  "matched_pairs": [
+    "m1",
+    "m2",
+    "m3"
+  ],
+  "order": [
+    "s1-odd",
+    "s1-warp",
+    "m1-warp",
+    "m1-odd",
+    "m2-odd",
+    "m2-warp",
+    "m3-warp",
+    "m3-odd"
+  ],
+  "method": "Same as phase2g-cuda-v2-odd-stride.json: 28 graphs/process, nonces 0..27, seed 0, 29 bits, 128 passes; completion 4..27 (23 graphs); ~0.25 s polling, trapezoidal gross board energy; steady_gps is solver batch_summary.",
+  "results": {
+    "s1-odd": {
+      "graphs": 23,
+      "seconds": 8.076932,
+      "gps": 2.8476159016814804,
+      "watts": 256.18499994331523,
+      "joules": 2069.1888239621608,
+      "gpj": 0.01111546695673657,
+      "steady_gps": 2.86443434296,
+      "peak_mib": 7886,
+      "max_temp": 40.41,
+      "trim": 0.1634986043478261,
+      "gen": 0.10369143913043478,
+      "rec": 0.08117494782608696,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "s1-warp": {
+      "graphs": 23,
+      "seconds": 7.98475,
+      "gps": 2.880490935846457,
+      "watts": 256.30004093931973,
+      "joules": 2046.4917518902332,
+      "gpj": 0.01123874551595732,
+      "steady_gps": 2.92235424902,
+      "peak_mib": 7886,
+      "max_temp": 41.44,
+      "trim": 0.15706830869565216,
+      "gen": 0.1035905,
+      "rec": 0.08110119565217391,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m1-warp": {
+      "graphs": 23,
+      "seconds": 7.717831199999999,
+      "gps": 2.98011182208805,
+      "watts": 259.2074497713749,
+      "joules": 2000.51934311795,
+      "gpj": 0.011497014552307644,
+      "steady_gps": 2.93113547965,
+      "peak_mib": 7886,
+      "max_temp": 43.5,
+      "trim": 0.15651244347826088,
+      "gen": 0.10365835652173913,
+      "rec": 0.08004508695652174,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m1-odd": {
+      "graphs": 23,
+      "seconds": 7.9726932,
+      "gps": 2.8848469924817874,
+      "watts": 259.0032888491236,
+      "joules": 2064.9537597850435,
+      "gpj": 0.011138263939815408,
+      "steady_gps": 2.86552605216,
+      "peak_mib": 7886,
+      "max_temp": 44.72,
+      "trim": 0.16361023043478262,
+      "gen": 0.10404876086956522,
+      "rec": 0.08064915652173912,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m2-odd": {
+      "graphs": 23,
+      "seconds": 7.9476113999999995,
+      "gps": 2.893951256851839,
+      "watts": 260.13176809121654,
+      "joules": 2067.4262055839085,
+      "gpj": 0.011124943631786873,
+      "steady_gps": 2.87334741153,
+      "peak_mib": 7886,
+      "max_temp": 46.38,
+      "trim": 0.1639834347826087,
+      "gen": 0.10409521304347825,
+      "rec": 0.08035230869565217,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m2-warp": {
+      "graphs": 23,
+      "seconds": 7.9788703000000005,
+      "gps": 2.882613595059942,
+      "watts": 259.28673508469785,
+      "joules": 2068.815229751264,
+      "gpj": 0.0111174742283608,
+      "steady_gps": 2.89454847922,
+      "peak_mib": 7886,
+      "max_temp": 47.09,
+      "trim": 0.15854233913043478,
+      "gen": 0.10412452173913044,
+      "rec": 0.08348922173913044,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m3-warp": {
+      "graphs": 23,
+      "seconds": 7.9507408999999996,
+      "gps": 2.8928121654674976,
+      "watts": 260.7020416539639,
+      "joules": 2072.774385291674,
+      "gpj": 0.011096239013376034,
+      "steady_gps": 2.90413161447,
+      "peak_mib": 7886,
+      "max_temp": 48.03,
+      "trim": 0.15873399565217391,
+      "gen": 0.10399284782608696,
+      "rec": 0.08099681304347826,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    },
+    "m3-odd": {
+      "graphs": 23,
+      "seconds": 7.995582999999999,
+      "gps": 2.8765882362799564,
+      "watts": 261.7109933250356,
+      "joules": 2092.5319691427676,
+      "gpj": 0.010991468870806424,
+      "steady_gps": 2.85938836963,
+      "peak_mib": 7886,
+      "max_temp": 48.47,
+      "trim": 0.16387269130434784,
+      "gen": 0.10456859130434783,
+      "rec": 0.08054029565217391,
+      "payload": 8060141576,
+      "complete": 28,
+      "cands": 0
+    }
+  },
+  "aggregate_matched_pairs": {
+    "v2_odd_stride": {
+      "gps": 2.885111401844856,
+      "W": 260.28354199623016,
+      "gpj": 0.01108449416247241,
+      "trim": 0.16382211884057973,
+      "steady": 2.8660872777733335,
+      "peak": 7886,
+      "tmax": 48.47
+    },
+    "v2_trim_warp": {
+      "gps": 2.917863117408418,
+      "W": 259.7367129292971,
+      "gpj": 0.011233926403783701,
+      "trim": 0.1579295927536232,
+      "steady": 2.9099385244466665,
+      "peak": 7886,
+      "tmax": 48.03
+    },
+    "delta": {
+      "gps_percent": 1.14,
+      "steady_gps_solver_percent": 1.53,
+      "gpj_percent": 1.35,
+      "watts": -0.55,
+      "trimming_percent": -3.6
+    }
+  },
+  "correctness": {
+    "native_v2_reduced_assertions": 403,
+    "native_full_assertions": 9,
+    "nonce41_exact_survivors": 132054,
+    "official_swap_accepts": true,
+    "per_graph_survivors_identical": "all 4 pairs",
+    "capacity_failures": 0,
+    "historical_mainnet_gate": "OPEN"
+  },
+  "decision": "accept tail warp-per-bucket trim for --v2 (live <= 256 x buckets)"
+}

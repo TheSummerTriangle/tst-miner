@@ -77,6 +77,39 @@ __global__ void tst_v2_trim(const Edge* src,Edge* dst,const unsigned* src_counts
     __syncthreads();
     if(!t) {unsigned sum=0;for(unsigned j=0;j<8;++j) sum+=reduction[j];atomicAdd(removed,sum);}
 }
+// Phase 2G.2 tail variant: one warp per bucket, eight buckets per block. Same
+// exact two-plane classification and checked append as tst_v2_trim; used only
+// when the average live bucket population is small, where the one-block-per-
+// bucket form is bound by per-bucket latency with six buckets in flight per SM.
+__global__ void tst_v2_trim_warp(const Edge* src,Edge* dst,const unsigned* src_counts,
+    unsigned* dst_counts,unsigned in_cap,unsigned out_cap,unsigned bits,unsigned side,
+    unsigned buckets,unsigned* error,unsigned* removed) {
+    __shared__ unsigned planes[8][1024];
+    unsigned l=threadIdx.x&31,b=blockIdx.x*8+(threadIdx.x>>5),dead=0;
+    unsigned n=b<buckets?src_counts[b]:0;
+    if(n>in_cap) { if(!l) atomicExch(error,1u); n=0; }
+    if(n) { // warp-uniform
+        unsigned* state=planes[threadIdx.x>>5];
+        unsigned words=(1u<<bits)/32,mask=(1u<<bits)-1;
+        for(unsigned j=l;j<2*words;j+=32) state[j]=0;
+        __syncwarp();
+        for(unsigned j=l;j<n;j+=32) {
+            Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+            unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
+            if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
+        }
+        __syncwarp();
+        for(unsigned j=l;j<n;j+=32) {
+            Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+            unsigned node=endpoint(e,side)&mask;
+            if((state[words+(node>>5)]>>(node&31))&1)
+                v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
+            else ++dead;
+        }
+    }
+    for(unsigned d=16;d;d/=2) dead+=__shfl_down_sync(0xffffffffu,dead,d);
+    if(!l && dead) atomicAdd(removed,dead);
+}
 __global__ void tst_v2_hash(const Edge* src,const unsigned* counts,unsigned cap,
     unsigned first,unsigned long long* table,unsigned slots,unsigned* error) {
     unsigned b=first+blockIdx.x,n=counts[b];

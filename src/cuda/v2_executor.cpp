@@ -31,6 +31,7 @@ public:
             checked(cuModuleLoadData(&module_,tst_cuda_ptx),"V2 module");
             checked(cuModuleGetFunction(&generate_,module_,"tst_v2_generate"),"V2 generate");
             checked(cuModuleGetFunction(&trim_,module_,"tst_v2_trim"),"V2 trim");
+            checked(cuModuleGetFunction(&trim_warp_,module_,"tst_v2_trim_warp"),"V2 trim warp");
             checked(cuModuleGetFunction(&hash_,module_,"tst_v2_hash"),"V2 hash");
             checked(cuModuleGetFunction(&recover_,module_,"tst_v2_recover"),"V2 recover");
             checked(cuModuleGetFunction(&gen2d_sweep_,module_,"tst_v2_gen2d_sweep"),"V2 gen2d sweep");
@@ -81,10 +82,17 @@ public:
     unsigned counter() override {
         // Issue deferred trim: all buckets in one launch, avoiding empty late-bucket overhead.
         if(filtering_ && deferred_trim_) {
-            unsigned zero=0;
-            void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
-                          &p_.local_bits,&side_,&zero,&error_,&w_.counter};
-            launch(trim_,p_.buckets,args);
+            // Tail passes (average live bucket population <=256): one warp per bucket.
+            if(static_cast<unsigned long long>(live_)<=256ULL*p_.buckets) {
+                void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                              &p_.local_bits,&side_,&p_.buckets,&error_,&w_.counter};
+                launch(trim_warp_,(p_.buckets+7)/8,args);
+            } else {
+                unsigned zero=0;
+                void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
+                              &p_.local_bits,&side_,&zero,&error_,&w_.counter};
+                launch(trim_,p_.buckets,args);
+            }
             deferred_trim_=false;
         }
         // Issue deferred hash build + full-range recover in two ordered stream launches.
@@ -247,7 +255,7 @@ private:
     Workspace w_;MemoryPlan p_;std::shared_ptr<CleanupStatus> cleanup_;
     CUcontext context_=nullptr;
     CUmodule module_=nullptr;CUstream stream_=nullptr;
-    CUfunction generate_{},trim_{},hash_{},recover_{},gen2d_sweep_{},gen2d_xhash_{};
+    CUfunction generate_{},trim_{},trim_warp_{},hash_{},recover_{},gen2d_sweep_{},gen2d_xhash_{};
     Address src_=0,dst_=0,in_counts_=0,out_counts_=0,counts_a_=0,counts_b_=0,error_=0,hash_table_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
     bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
