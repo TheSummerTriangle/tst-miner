@@ -446,7 +446,8 @@ public:
     void read(std::span<algorithm::Survivor> output) override {inner_->read(output);}
     void on_solve_complete() override {
         try { result_=inner_->validate_staged(last_keys_); }
-        catch (...) {}
+        catch (const std::exception& error) { std::cerr << "staged validate threw: " << error.what() << '\n'; }
+        catch (...) { std::cerr << "staged validate threw (unknown)\n"; }
     }
     const StagedResult& result() const { return result_; }
 private:
