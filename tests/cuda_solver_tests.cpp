@@ -462,9 +462,14 @@ private:
 void native_reduced(int ordinal) {
     if (!kernels_built()) throw Error(ErrorCode::not_built, "Native CUDA test requires a toolkit build");
     std::stop_source stop;
+    // Sanitizer runs are heavily instrumented; a bounded, env-selectable deadline
+    // keeps the same coverage inside the watchdog instead of shrinking the suite.
+    unsigned deadline_seconds=30;
+    if (const char* custom=std::getenv("TST_CUDA_TEST_DEADLINE"))
+        deadline_seconds=std::min<unsigned>(std::max<unsigned>(c29s::parse_u32(custom),30u),900u);
     std::jthread deadline([&](std::stop_token token) {
         std::mutex mutex; std::condition_variable_any condition; std::unique_lock lock(mutex);
-        condition.wait_for(lock, token, std::chrono::seconds(30), [] { return false; });
+        condition.wait_for(lock, token, std::chrono::seconds(deadline_seconds), [] { return false; });
         if (!token.stop_requested()) stop.request_stop();
     });
     SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
