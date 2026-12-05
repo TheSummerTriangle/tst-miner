@@ -63,6 +63,7 @@ public:
         src_=w_.edges;dst_=b_;in_counts_=counts_a_;out_counts_=counts_b_;
         in_cap_=p_.capacity_a;out_cap_=p_.capacity_b;side_=0;live_=p_.edges;
         filtering_=recovering_=short_recovery_=deferred_trim_=false;
+        generation_done_=false;
         checked(cuMemsetD32Async(counts_a_,0,2ULL*p_.buckets+1,stream_),"V3 reset counts/status");
         checked(cuMemsetD32Async(coarse_counts_,0,p_.coarse_groups,stream_),"V3 reset coarse counts");
     }
@@ -73,6 +74,15 @@ public:
     // trim buffer. All of this stays inside the solver's generation window.
     void generate(const c29s::Keys& keys,unsigned begin,unsigned count) override {
         range(begin,count); keys_=keys;unsigned mask=p_.edges-1;
+        // The transient coarse stage is released after the one generation this
+        // pipeline allows per graph; a repeated final chunk would re-seed onto
+        // freed-and-reallocated storage. Fail closed deterministically.
+        if(generation_done_) {
+            checked(cuMemsetD32Async(error_,0,1,stream_),"V3 repeated generation clear");
+            unsigned one=1;
+            checked(cuMemcpyHtoDAsync(error_,&one,1,stream_),"V3 repeated generation mark");
+            return;
+        }
         const bool stage_times=std::getenv("TST_V3_STAGE_TIMES")!=nullptr;
         const auto t_alloc0=Clock::now();
         if(!coarse_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&coarse_),p_.coarse_bytes),"V3 coarse alloc");
@@ -101,6 +111,7 @@ public:
             checked(cuMemFree(static_cast<CUdeviceptr>(coarse_)),"V3 coarse free");coarse_=0;
             if(!b_) checked(cuMemAlloc(reinterpret_cast<CUdeviceptr*>(&b_),p_.alive_bytes),"V3 trim buffer alloc");
             dst_=b_; // begin_graph captured b_ before it existed on the first graph
+            generation_done_=true;
         }
     }
     // The following methods are byte-identical copies of the accepted V2
@@ -311,7 +322,7 @@ private:
     unsigned seed_splits_=32; // seed_b blocks per coarse group
     double stage_a_=0,stage_b_=0,stage_last_=0;
     unsigned in_cap_=0,out_cap_=0,side_=0,live_=0,pending_=0;
-    bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false;
+    bool filtering_=false,recovering_=false,short_recovery_=false,deferred_trim_=false,generation_done_=false;
     c29s::Keys keys_{};ExecutionTimings timings_{};
 };
 }
