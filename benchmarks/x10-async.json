@@ -1,0 +1,310 @@
+{
+  "assignment": "X10.3 asynchronous single-arena execution",
+  "source_commit": "0b4076b77a2cf206df60bd3e22e41f89ce2b1a9d",
+  "control_commit": "06828f843311e8edc3f566f6ef8e85d523923c7d",
+  "extended_tari_pin": "5c46f20dcc85ecd60a3e4187773373504f3e2ed3",
+  "binary_sha256": {
+    "x102": "c6e4b414b92e16c38afddf5e5b2d88e240a0d75748a8cad90b6709ab3994db",
+    "x103": "b584f16961ebcd8e30958c974dcae984c00965fdf379f531618f2c284924170b"
+  },
+  "environment": {
+    "gpu": "RTX 3080 12 GiB",
+    "driver": "621.01",
+    "os": "Windows",
+    "cuda": "13.5.37",
+    "msvc": "19.52.37029"
+  },
+  "method": {
+    "run_order": [
+      "x102_0_95",
+      "x103_0_95",
+      "x103_96_223",
+      "x102_96_223"
+    ],
+    "seed": 0,
+    "edge_bits": 29,
+    "fast_trim_passes": 50,
+    "fallback_trim_passes": 128,
+    "complete": "Process lifetime including startup, retries and cleanup",
+    "steady": "First to last completion per process, retaining retries in that interval",
+    "energy": "Trapezoidal board telemetry clipped to the process window",
+    "overlap": "Intersection of CPU search with the next GPU trim/transfer service interval, measured on a common host clock",
+    "kernel_trace_collected": false,
+    "sensor_sleep_ms": 150,
+    "thermal_stop_c": 80,
+    "watchdog_seconds": 55,
+    "idle_and_clean_memory_mib": 0
+  },
+  "population": {
+    "exact_proof_sets": true,
+    "exact_survivor_counts": true,
+    "fifo_completions": 224,
+    "normalized_ledger_sha256": "84a9f1b3341c30ae0470b40804a3dd0eb193ef964833df4828bd5ee3a46009d2",
+    "normalized_ledger_encoding": "Compact JSON array of [nonce, fault mask, survivor count, sorted array of proofs]",
+    "proof_counts_by_nonce": {
+      "41": 1,
+      "43": 1,
+      "52": 1,
+      "217": 2,
+      "221": 1
+    },
+    "batches": [
+      {
+        "nonces": [
+          0,
+          95
+        ],
+        "exact_proof_set_parity": true,
+        "exact_survivor_count_parity": true,
+        "x102": {
+          "completed": 96,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 19.105174,
+          "internal_graphs_s": 5.025,
+          "process_seconds": 19.279514799999998,
+          "board_j": 4713.214101809328,
+          "board_mean_w": 244.46746459663646,
+          "samples": 97,
+          "maximum_sample_gap_seconds": 0.22653199999999885,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 40.44,
+          "process_graphs_s": 4.97937842294662,
+          "graphs_per_joule": 0.020368266309639345,
+          "fast_path_mean_seconds": {
+            "trim_seconds": 0.1288138,
+            "host_search_seconds": 0.06140642105263158,
+            "recovery_seconds": 0.0004981263157894737,
+            "fallback_seconds": 0.0,
+            "graph_seconds": 0.19085911578947368
+          },
+          "fallbacks_detail": {
+            "75": {
+              "mask": 2,
+              "survivors": 123997,
+              "proofs": 0,
+              "trim_seconds": 0.02954,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.635192,
+              "graph_seconds": 0.667213
+            }
+          }
+        },
+        "x103": {
+          "completed": 96,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 13.602434,
+          "internal_graphs_s": 7.058,
+          "process_seconds": 13.6379801,
+          "board_j": 4081.543213681779,
+          "board_mean_w": 299.2776924261518,
+          "samples": 69,
+          "maximum_sample_gap_seconds": 0.2198209999999996,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 44.88,
+          "process_graphs_s": 7.039165572620244,
+          "graphs_per_joule": 0.023520515396773824,
+          "fast_path_mean_seconds": {
+            "trim_seconds": 0.13031316842105264,
+            "host_search_seconds": 0.05943373684210526,
+            "recovery_seconds": 0.0005183578947368421,
+            "fallback_seconds": 0.0,
+            "graph_seconds": 0.26028685263157897
+          },
+          "fallbacks_detail": {
+            "75": {
+              "mask": 2,
+              "survivors": 123997,
+              "proofs": 0,
+              "trim_seconds": 0.030692,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.636536,
+              "graph_seconds": 0.696062
+            }
+          },
+          "steady": {
+            "intervals": 95,
+            "seconds": 13.066476,
+            "graphs_s": 7.270514253422269
+          },
+          "host_search_total_seconds": 5.646205,
+          "overlap_seconds": 5.276198,
+          "overlap_fraction_of_host_search": 0.9344680187842984,
+          "fast_to_fast_pairs": 93,
+          "fast_to_fast_mean_overlap_seconds": 0.056403290322580645,
+          "host_tail_join_total_seconds": 0.0854,
+          "host_tail_join_max_seconds": 0.062366
+        }
+      },
+      {
+        "nonces": [
+          96,
+          223
+        ],
+        "exact_proof_set_parity": true,
+        "exact_survivor_count_parity": true,
+        "x102": {
+          "completed": 128,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 25.168426,
+          "internal_graphs_s": 5.086,
+          "process_seconds": 25.2941096,
+          "board_j": 6532.888167006759,
+          "board_mean_w": 258.2770562125958,
+          "samples": 127,
+          "maximum_sample_gap_seconds": 0.2159740000000001,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 48.44,
+          "process_graphs_s": 5.0604667262136,
+          "graphs_per_joule": 0.019593171768413582,
+          "fast_path_mean_seconds": {
+            "trim_seconds": 0.12889685826771655,
+            "host_search_seconds": 0.06064405511811024,
+            "recovery_seconds": 0.000380244094488189,
+            "fallback_seconds": 0.0,
+            "graph_seconds": 0.1900258503937008
+          },
+          "fallbacks_detail": {
+            "168": {
+              "mask": 2,
+              "survivors": 131401,
+              "proofs": 0,
+              "trim_seconds": 0.029663,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.640661,
+              "graph_seconds": 0.672696
+            }
+          }
+        },
+        "x103": {
+          "completed": 128,
+          "proofs": 3,
+          "fallbacks": 1,
+          "internal_seconds": 17.880247,
+          "internal_graphs_s": 7.159,
+          "process_seconds": 17.916999699999998,
+          "board_j": 5435.008030879922,
+          "board_mean_w": 303.3436469209699,
+          "samples": 90,
+          "maximum_sample_gap_seconds": 0.2182400000000002,
+          "peak_memory_mib": 7888,
+          "peak_temperature_c": 47.94,
+          "process_graphs_s": 7.144053253514316,
+          "graphs_per_joule": 0.02355102315815289,
+          "fast_path_mean_seconds": {
+            "trim_seconds": 0.13023063779527558,
+            "host_search_seconds": 0.06159150393700787,
+            "recovery_seconds": 0.00039066929133858266,
+            "fallback_seconds": 0.0,
+            "graph_seconds": 0.26097529921259843
+          },
+          "fallbacks_detail": {
+            "168": {
+              "mask": 2,
+              "survivors": 131401,
+              "proofs": 0,
+              "trim_seconds": 0.030967,
+              "host_search_seconds": 0.0,
+              "recovery_seconds": 0.0,
+              "fallback_seconds": 0.644817,
+              "graph_seconds": 0.701455
+            }
+          },
+          "steady": {
+            "intervals": 127,
+            "seconds": 17.328136,
+            "graphs_s": 7.32912068557172
+          },
+          "host_search_total_seconds": 7.822121,
+          "overlap_seconds": 7.360349,
+          "overlap_fraction_of_host_search": 0.9409658838056839,
+          "fast_to_fast_pairs": 125,
+          "fast_to_fast_mean_overlap_seconds": 0.058635056,
+          "host_tail_join_total_seconds": 0.088714,
+          "host_tail_join_max_seconds": 0.066646
+        }
+      }
+    ],
+    "combined": {
+      "x102": {
+        "completed": 224,
+        "process_seconds": 44.5736244,
+        "board_j": 11246.102268816088,
+        "complete_graphs_s": 5.025393447699981,
+        "mean_board_w": 252.3039672047869,
+        "graphs_per_joule": 0.01991801200502342,
+        "fallbacks": 2,
+        "fallback_rate": 0.008928571428571428,
+        "peak_memory_mib": 7888,
+        "peak_temperature_c": 48.44,
+        "maximum_sample_gap_seconds": 0.22653199999999885
+      },
+      "x103": {
+        "completed": 224,
+        "process_seconds": 31.554979799999998,
+        "board_j": 9516.551244561702,
+        "complete_graphs_s": 7.098721070960724,
+        "mean_board_w": 301.5863519761056,
+        "graphs_per_joule": 0.023537938717873907,
+        "fallbacks": 2,
+        "fallback_rate": 0.008928571428571428,
+        "peak_memory_mib": 7888,
+        "peak_temperature_c": 47.94,
+        "maximum_sample_gap_seconds": 0.2198209999999996,
+        "steady_graphs_s": 7.303926103744966,
+        "host_search_total_seconds": 13.468326000000001,
+        "overlap_seconds": 12.636547,
+        "overlap_fraction_of_host_search": 0.9382418423789266,
+        "host_tail_join_total_seconds": 0.174114
+      }
+    }
+  },
+  "native_checks": {
+    "short_populations": [
+      [
+        40,
+        43
+      ],
+      [
+        74,
+        75
+      ],
+      [
+        167,
+        168
+      ]
+    ],
+    "ordinary_cancellation": {
+      "timeout_ms": 1300,
+      "completed_nonces": [
+        40,
+        41,
+        42,
+        43,
+        44,
+        45
+      ],
+      "process_seconds": 1.3940303,
+      "exit_code": 1,
+      "message": "X10 graph run failed: X10 graph run cancelled",
+      "final_memory_mib": 0
+    },
+    "fallback_cancellation": {
+      "timeout_ms": 850,
+      "completed_nonces": [
+        74
+      ],
+      "process_seconds": 0.9646852,
+      "exit_code": 1,
+      "message": "X10 graph run failed: V2 fallback incomplete: cancelled",
+      "final_memory_mib": 0
+    },
+    "official_swap_proofs_verified": 6
+  },
+  "historical_mainnet_fixture_gate": "open"
+}
