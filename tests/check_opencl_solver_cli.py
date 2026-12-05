@@ -13,7 +13,7 @@ for args in [[], ['--help']]:
     result = run(args)
     assert result.returncode == 0 and 'Usage:' in result.stdout, result
     checks += 1
-for args in [['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline', '--shard-indexing'], ['--plan'], ['--plan', '--batched', '--profile'], ['--plan', '--batched', '--early-trim'], ['--plan', '--batched', '--early-trim', '--hash-batch'], ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency'], ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline'], ['--plan', '--edge-bits', '29', '--allow-full-size',
+for args in [['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline', '--shard-indexing'], ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline', '--shard-indexing', '--deferred-recovery'], ['--plan'], ['--plan', '--batched', '--profile'], ['--plan', '--batched', '--early-trim'], ['--plan', '--batched', '--early-trim', '--hash-batch'], ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency'], ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline'], ['--plan', '--edge-bits', '29', '--allow-full-size',
                           '--memory-bytes', str(8 * 1024**3)]]:
     result = run(args)
     assert result.returncode == 0 and 'memory_required=' in result.stdout, result
@@ -36,7 +36,10 @@ for args in [['--plan', '--shard-indexing'], ['--plan', '--batched', '--early-tr
              ['--plan', '--hash-batch'], ['--plan', '--batched', '--hash-batch'],
              ['--plan', '--batched', '--early-trim', '--hash-batch', '--hash-batch'],
              ['--plan', '--early-trim'], ['--plan', '--trim-split'],
-             ['--plan', '--batched', '--batched'], ['--plan', '--profile', '--profile']]:
+             ['--plan', '--batched', '--batched'], ['--plan', '--profile', '--profile'],
+             ['--plan', '--deferred-recovery'],
+             ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline', '--deferred-recovery'],
+             ['--plan', '--batched', '--early-trim', '--hash-batch', '--kernel-efficiency', '--pipeline', '--shard-indexing', '--deferred-recovery', '--deferred-recovery']]:
     result = run(args)
     assert result.returncode == 2 and 'Invalid arguments' in result.stderr, result
     checks += 1

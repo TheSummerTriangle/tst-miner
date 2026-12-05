@@ -36,6 +36,7 @@ void help() {
                  "--kernel-efficiency additionally requires --hash-batch; checks each full trim pass (up to 32768 buckets).\n"
                  "--pipeline additionally requires --kernel-efficiency; pairs short status checkpoints.\n"
                  "--shard-indexing additionally requires --pipeline; strength-reduces shard addressing.\n"
+                 "--deferred-recovery additionally requires --shard-indexing; searches endpoints before any ID sweep.\n"
                  "Exit: 0 complete/plan, 1 backend error, 2 bad arguments, 3 bounded partial.\n";
 }
 }
@@ -46,12 +47,12 @@ int main(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help")) { help(); return 0; }
         bool run = false, plan_only = false, full = false, stop_after_proof = false;
         std::string pci_bus;
-        bool profile=false,batched=false,split=false,early=false,hash_batch=false,efficiency=false,pipeline=false,indexing=false;
+        bool profile=false,batched=false,split=false,early=false,hash_batch=false,efficiency=false,pipeline=false,indexing=false,deferred=false;
         std::map<std::string_view, std::uint64_t> arguments;
         for (int i = 1; i < argc; ++i) {
             const std::string_view name(argv[i]);
-            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch" || name=="--kernel-efficiency" || name=="--pipeline" || name=="--shard-indexing") {
-                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : name=="--hash-batch" ? hash_batch : name=="--kernel-efficiency" ? efficiency : name=="--pipeline" ? pipeline : indexing;
+            if(name=="--profile" || name=="--batched" || name=="--trim-split" || name=="--early-trim" || name=="--hash-batch" || name=="--kernel-efficiency" || name=="--pipeline" || name=="--shard-indexing" || name=="--deferred-recovery") {
+                auto& flag=name=="--profile" ? profile : name=="--batched" ? batched : name=="--trim-split" ? split : name=="--early-trim" ? early : name=="--hash-batch" ? hash_batch : name=="--kernel-efficiency" ? efficiency : name=="--pipeline" ? pipeline : name=="--shard-indexing" ? indexing : deferred;
                 if(flag) throw std::invalid_argument("duplicate execution flag");
                 flag=true;continue;
             }
@@ -106,7 +107,7 @@ int main(int argc, char** argv) {
 
         opencl::SolverOptions opts;
         opts.ordinal = device;
-        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;opts.kernel_efficiency=efficiency;opts.pipeline=pipeline;opts.shard_indexing=indexing;
+        opts.profiling=profile;opts.batched=batched;opts.trim_split_diagnostic=split;opts.early_trim=early;opts.hash_batch=hash_batch;opts.kernel_efficiency=efficiency;opts.pipeline=pipeline;opts.shard_indexing=indexing;opts.deferred_recovery=deferred;
         opencl::ExecutionProfile execution;
         opts.profile_observer=[&](const auto& p){execution=p;};
         opts.pci_bus_id = pci_bus;
@@ -164,6 +165,8 @@ int main(int argc, char** argv) {
                       << " graphs_started=" << s.graphs_started
                       << " graphs_completed=" << s.graphs_completed
                       << " survivors=" << s.survivors << " trim_passes=" << s.trim_passes
+                      << " deferred_search_graphs=" << s.deferred_search_graphs << " endpoint_cycles=" << s.endpoint_cycles_found
+                      << " targeted_recoveries=" << s.targeted_recovery_graphs << " recovery_fallbacks=" << s.targeted_recovery_fallbacks
                       << " device_payload_bytes=" << s.device_payload_bytes
                       << " host_payload_bytes=" << s.host_payload_bytes
                       << " resources_reused=" << s.resources_reused
@@ -174,12 +177,13 @@ int main(int argc, char** argv) {
                       << " allocation_s=" << s.allocation_seconds
                       << " initialization_s=" << s.initialization_seconds
                       << " synchronizations=" << s.synchronizations
-                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing
+                      << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred
                       << " kernel_dispatches=" << execution.kernel_dispatches
                       << " finish_calls=" << execution.finish_calls
                       << " blocking_reads=" << execution.blocking_reads
                       << " status_copies=" << execution.status_copies << " pipeline_waits=" << execution.pipeline_waits
-                      << " read_bytes=" << execution.read_bytes << " status_reads=" << execution.status_reads << " status_read_bytes=" << execution.status_read_bytes
+                      << " read_bytes=" << execution.read_bytes << " write_bytes=" << execution.write_bytes << " write_calls=" << execution.write_calls
+                      << " status_reads=" << execution.status_reads << " status_read_bytes=" << execution.status_read_bytes
                       << " status_read_host_s=" << execution.status_read_host_seconds
                       << " survivor_read_host_s=" << execution.survivor_read_host_seconds
                       << " host_wait_s=" << execution.host_wait_seconds
@@ -188,13 +192,14 @@ int main(int argc, char** argv) {
                       << " elapsed=" << std::fixed << std::setprecision(6) << s.elapsed_seconds << "s\n";
 
             if(profile) {
-                static constexpr const char* names[]={"generate","trim","gather","hash","recover","fill","read","trim_classify","trim_filter","status_copy"};
-                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing
+                static constexpr const char* names[]={"generate","trim","gather","hash","recover","fill","read","trim_classify","trim_filter","status_copy","write"};
+                std::cout << "profile nonce=" << nonce << " batched=" << batched << " early_trim=" << early << " hash_batch=" << hash_batch << " kernel_efficiency=" << efficiency << " pipeline=" << pipeline << " shard_indexing=" << indexing << " deferred_recovery=" << deferred
                           << " kernel_dispatches=" << execution.kernel_dispatches
                           << " fill_commands=" << execution.fill_commands
                           << " blocking_reads=" << execution.blocking_reads
                       << " status_copies=" << execution.status_copies << " pipeline_waits=" << execution.pipeline_waits
-                      << " read_bytes=" << execution.read_bytes << " status_reads=" << execution.status_reads << " status_read_bytes=" << execution.status_read_bytes
+                      << " read_bytes=" << execution.read_bytes << " write_bytes=" << execution.write_bytes << " write_calls=" << execution.write_calls
+                      << " status_reads=" << execution.status_reads << " status_read_bytes=" << execution.status_read_bytes
                       << " status_read_host_s=" << execution.status_read_host_seconds
                       << " survivor_read_host_s=" << execution.survivor_read_host_seconds
                           << " finish_calls=" << execution.finish_calls

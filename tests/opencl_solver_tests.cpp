@@ -18,7 +18,7 @@
 
 namespace {
 unsigned checks = 0;
-bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false;
+bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false,deferred_mode=false;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
@@ -61,6 +61,11 @@ void host_only() {
           opencl::OpenClSolver(pipe).memory_required({29},{}),"shard indexing preserves memory budget");
     indexing.pipeline=false;
     invalid([&] { (void)opencl::OpenClSolver(indexing).memory_required({29},{}); });
+    auto deferred=pipe;deferred.shard_indexing=true;deferred.deferred_recovery=true;
+    check(opencl::OpenClSolver(deferred).memory_required({29},{})==
+          opencl::OpenClSolver(pipe).memory_required({29},{})+32ULL*16*8,"deferred target-pair memory budget");
+    auto bad_deferred=pipe;bad_deferred.deferred_recovery=true;
+    invalid([&] { (void)opencl::OpenClSolver(bad_deferred).memory_required({29},{}); });
     const auto small = gpu.memory_required({10}, {});
     const auto full = gpu.memory_required({29}, {});
     opencl::SolverOptions optimized;optimized.batched=true;optimized.profiling=true;optimized.early_trim=true;
@@ -345,6 +350,102 @@ void native_pipeline_limits(const std::string& pci) {
           "stability crossed on first snapshot of pair was mishandled");
 }
 
+void native_deferred(const std::string& pci) {
+    using namespace tst;
+    const solver::Limits limits{64ULL*1024*1024,20'000'000,64};
+    for(unsigned bits:{10u,12u}) {
+        opencl::SolverOptions base;base.batched=base.early_trim=base.hash_batch=base.kernel_efficiency=base.pipeline=base.shard_indexing=true;
+        base.pci_bus_id=pci;base.trim_rounds=8;
+        auto control_options=base;auto deferred_options=base;deferred_options.deferred_recovery=true;
+        opencl::OpenClSolver control(control_options),deferred(deferred_options);
+        for(const auto seed:{0ULL,7ULL}) {
+            const auto nonce=bits==10&&seed==0 ? 18u : 3u;
+            const auto job=solver::synthetic_job(seed,nonce,{bits});
+            const auto expected=solver::CpuReferenceSolver{}.solve(job,limits);
+            check(expected.status==solver::Status::complete,"deferred CPU comparison did not complete");
+            const auto eager=bounded_solve(control,job,limits);
+            const auto lazy=bounded_solve(deferred,job,limits);
+            check(lazy.status==solver::Status::complete || lazy.status==solver::Status::solution_limit,
+                  "deferred reduced graph incomplete");
+            check(eager.statistics.survivors==lazy.statistics.survivors,"deferred survivor count mismatch");
+            check(proofs(eager)==proofs(lazy),"deferred proof set differs from eager control");
+            check(proofs(lazy)==proofs(expected),"deferred proof set differs from CPU reference");
+            check(lazy.statistics.deferred_search_graphs==1,"deferred search not accounted");
+            if(lazy.statistics.endpoint_cycles_found==0)
+                check(lazy.statistics.targeted_recovery_graphs==0 && lazy.statistics.targeted_recovery_fallbacks==0,
+                      "zero-cycle graph performed an ID sweep");
+            else
+                check(lazy.statistics.targeted_recovery_graphs+lazy.statistics.targeted_recovery_fallbacks>=1,
+                      "candidate graph did not recover or fall back");
+            for(const auto& candidate:lazy.candidates)
+                check(solver::validate_candidate(job,candidate)==c29s::Error::ok,"deferred candidate verification");
+            const auto again=bounded_solve(deferred,job,limits);
+            check(again.status==lazy.status && again.statistics.resources_reused &&
+                  proofs(again)==proofs(lazy),"deferred reuse contamination");
+        }
+        const auto job=solver::synthetic_job(0,18,{bits});
+        auto short_work=limits;short_work.work_steps=1;
+        const auto bounded=bounded_solve(deferred,job,short_work);
+        check(bounded.status==solver::Status::work_limit && bounded.candidates.empty(),"deferred work bound");
+        std::stop_source stop;stop.request_stop();
+        const auto cancelled=deferred.solve(job,limits,stop.get_token());
+        check(cancelled.status==solver::Status::cancelled && cancelled.candidates.empty(),"deferred pre-cancel");
+        const auto recovered=bounded_solve(deferred,job,limits);
+        check(recovered.status==solver::Status::complete,"deferred reuse after cancellation");
+        // A one-solution cap on a multi-cycle graph must fall back rather than
+        // silently select a different candidate subset.
+        auto one=limits;one.max_solutions=1;
+        opencl::SolverOptions one_control=control_options,one_deferred=deferred_options;
+        opencl::OpenClSolver eager_one(one_control),lazy_one(one_deferred);
+        const auto eager_result=bounded_solve(eager_one,job,one);
+        const auto lazy_result=bounded_solve(lazy_one,job,one);
+        check(proofs(eager_result)==proofs(lazy_result),"deferred max-solution selection mismatch");
+        if(bits==10) {
+            opencl::SolverOptions forced_fallback=deferred_options;
+            forced_fallback.diagnostic_deferred_duplicate_target=true;
+            opencl::OpenClSolver fallback(forced_fallback);
+            const auto forced=bounded_solve(fallback,job,limits);
+            check(forced.status==solver::Status::complete && proofs(forced)==proofs(recovered),
+                  "incomplete target mapping did not fall back to eager recovery");
+            check(forced.statistics.targeted_recovery_graphs==1 &&
+                  forced.statistics.targeted_recovery_fallbacks==1,"deferred fallback accounting");
+            check(fallback.release_resources()>=0,"forced fallback cleanup");
+        }
+        check(deferred.release_resources()>=0 && control.release_resources()>=0,"deferred cleanup");
+    }
+}
+
+void native_deferred_full(const std::string& pci,const Fixture& positive) {
+    using namespace tst;
+    opencl::SolverOptions options;options.batched=options.early_trim=options.hash_batch=options.kernel_efficiency=options.pipeline=options.shard_indexing=true;
+    options.deferred_recovery=true;options.pci_bus_id=pci;
+    opencl::OpenClSolver gpu(options);
+    const solver::Limits limits{8ULL*1024*1024*1024,1ULL<<40,64};
+    const auto positive_job=solver::synthetic_job(0,41,{29});
+    const auto with_proof=bounded_solve(gpu,positive_job,limits,300);
+    check(with_proof.status==solver::Status::complete,"deferred full positive graph incomplete");
+    const auto recovered=proofs(with_proof);
+    check(std::find(recovered.begin(),recovered.end(),positive.proof)!=recovered.end(),
+          "deferred full nonce-41 proof missing");
+    check(with_proof.statistics.survivors==132054 && with_proof.statistics.deferred_search_graphs==1 &&
+          with_proof.statistics.targeted_recovery_graphs==1 && with_proof.statistics.targeted_recovery_fallbacks==0 &&
+          with_proof.statistics.endpoint_cycles_found>=1,"deferred full positive recovery accounting");
+    for(const auto& candidate:with_proof.candidates) {
+        c29s::Hash hash{};check(oracle::verify(positive_job.pre_pow,positive_job.nonce,candidate.edges,hash)==0,
+                              "deferred full official Swap verification");
+    }
+    for(const auto nonce:{40u,42u}) {
+        const auto job=solver::synthetic_job(0,nonce,{29});
+        const auto result=bounded_solve(gpu,job,limits,300);
+        check(result.status==solver::Status::complete && result.candidates.empty(),
+              "deferred full negative graph did not complete");
+        check(result.statistics.deferred_search_graphs==1 && result.statistics.targeted_recovery_graphs==0 &&
+              result.statistics.targeted_recovery_fallbacks==0 && result.statistics.endpoint_cycles_found==0,
+              "deferred full negative graph performed redundant ID recovery");
+    }
+    check(gpu.release_resources()>=0,"deferred full cleanup");
+}
+
 void native_full(const std::string& pci, const Fixture& positive) {
     using namespace tst;
     opencl::SolverOptions options; options.batched=batched_mode;options.early_trim=early_mode;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.profiling=profile_mode;options.pci_bus_id = pci;
@@ -484,6 +585,7 @@ int main(int argc, char** argv) {
                 path=argv[++i];compare=true;
             }
             else if(arg=="--shard-indexing" && !indexing_mode) indexing_mode=true;
+            else if(arg=="--deferred-recovery" && !deferred_mode) deferred_mode=true;
             else if(arg=="--pipeline" && !pipeline_mode) pipeline_mode=true;
             else if(arg=="--kernel-efficiency" && !efficiency_mode) efficiency_mode=true;
             else if(arg=="--hash-batch" && !hash_batch_mode) hash_batch_mode=true;
@@ -492,14 +594,14 @@ int main(int argc, char** argv) {
             else if(arg=="--profile" && !profile_mode) profile_mode=true;
             else if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
             else if (arg == "--full" && !full) full = true;
-            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
+            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
         }
         if(compare && (capture_file.empty()==compare_file.empty())) throw std::invalid_argument("select one survivor file mode");
         if ((full || compare) && pci.empty()) throw std::invalid_argument("--full requires --native PCI-BDF");
         host_only();
         const auto positive = fixture();
-        if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); native_pipeline_limits(pci); }
-        if (full) native_full(pci, positive);
+        if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); native_pipeline_limits(pci); if(deferred_mode) native_deferred(pci); }
+        if (full) { if(deferred_mode) native_deferred_full(pci,positive); else native_full(pci, positive); }
         if(compare) compare_full(pci,positive,capture_file,compare_file);
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n'; return 1;

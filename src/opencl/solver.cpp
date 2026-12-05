@@ -7,9 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <limits>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 #ifdef TST_HAS_OPENCL
 #include <CL/cl.h>
 #include "tst_opencl_source.hpp"
@@ -42,7 +45,8 @@ private:
 
 struct Plan {
     unsigned edges, bits, buckets, shards, shard_buckets, capacity_a, capacity_b, capacity, slots;
-    std::uint64_t a_bytes, b_bytes, device_bytes, host_bytes;
+    unsigned target_capacity;
+    std::uint64_t a_bytes, b_bytes, target_bytes, device_bytes, host_bytes;
 };
 Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& options) {
     if(graph.edge_bits<6 || graph.edge_bits>29 || !limits.work_steps ||
@@ -52,6 +56,8 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("early trimming requires batched execution without split diagnostic");
     if(options.shard_indexing && !options.pipeline)
         throw std::invalid_argument("shard indexing requires all accepted execution optimizations");
+    if(options.deferred_recovery && !options.shard_indexing)
+        throw std::invalid_argument("deferred recovery requires all accepted execution optimizations");
     if(options.pipeline && !options.kernel_efficiency)
         throw std::invalid_argument("pipeline requires all accepted execution optimizations");
     if(options.diagnostic_late_bucket_capacity && (!options.pipeline || options.diagnostic_late_bucket_capacity>17408))
@@ -86,9 +92,12 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     p.slots=1;while(p.slots<2*p.capacity) p.slots*=2;
     if(options.trim_split_diagnostic && p.slots<1024)
         throw std::invalid_argument("diagnostic scratch too small");
+    p.target_capacity=options.deferred_recovery ? solver::Graph::cycle_size*limits.max_solutions : 0;
     p.a_bytes=8ULL*p.buckets*p.capacity_a;p.b_bytes=8ULL*p.buckets*p.capacity_b;
-    // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records.
-    p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots;
+    p.target_bytes=8ULL*p.target_capacity;
+    // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records,
+    // and the small deferred-recovery target-pair list.
+    p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots+p.target_bytes;
     // Recovery records 12C + labels 8C + heads 8C + links 16C + visited 2C.
     p.host_bytes=46ULL*p.capacity+limits.max_solutions*sizeof(solver::Candidate);
     if(options.pipeline) p.host_bytes+=16; // two 8-byte host status snapshots
@@ -172,6 +181,100 @@ private:
     c29s::Proof path_{};
 };
 #ifdef TST_HAS_OPENCL
+struct HostEdge {
+    std::uint32_t u,v;
+    bool operator==(const HostEdge&) const = default;
+};
+static_assert(sizeof(HostEdge)==8);
+constexpr std::uint64_t packed_pair(std::uint32_t u,std::uint32_t v) {
+    return (static_cast<std::uint64_t>(u)<<32)|v;
+}
+struct PairCycle {
+    std::array<std::uint64_t,solver::Graph::cycle_size> edges{};
+};
+// Phase 3E.2: exact endpoint-multigraph search. Records are canonicalized by
+// endpoint pair, so discovery order is independent of GPU append order. The
+// caller falls back to the eager ID path when more than max_solutions cycles
+// survive, because that path owns the bounded candidate selection.
+class EndpointCycles {
+public:
+    EndpointCycles(std::vector<HostEdge> pairs,const solver::Job& job,Control& control,unsigned limit)
+        : records_(std::move(pairs)),job_(job),control_(control),limit_(limit) {
+        labels_=std::make_unique<std::uint32_t[]>(2ULL*records_.size());
+        heads_=std::make_unique<std::uint32_t[]>(2ULL*records_.size());
+        links_=std::make_unique<Link[]>(2ULL*records_.size());
+        visited_=std::make_unique<std::uint8_t[]>(2ULL*records_.size());
+    }
+    void run() {
+        control_.check();
+        const auto n=std::uint32_t{1}<<job_.graph.edge_bits;
+        for(const auto& edge:records_)
+            if(edge.u>=n || edge.v>=n)
+                throw Error(ErrorCode::driver,"GPU returned an out-of-range survivor endpoint");
+        std::sort(records_.begin(),records_.end(),[](const auto& a,const auto& b) {
+            return a.u!=b.u ? a.u<b.u : a.v<b.v;
+        });
+        auto* labels=labels_.get();
+        for(std::size_t i=0;i<records_.size();++i) {
+            labels[2*i]=records_[i].u;
+            labels[2*i+1]=records_[i].v+n;
+        }
+        std::sort(labels,labels+2*records_.size());
+        auto* end=std::unique(labels,labels+2*records_.size());
+        nodes_=static_cast<std::uint32_t>(end-labels);
+        std::fill_n(heads_.get(),nodes_,nil);
+        for(std::size_t i=0;i<records_.size();++i) {
+            control_.step();
+            const auto& edge=records_[i];
+            const auto u=static_cast<std::uint32_t>(
+                std::lower_bound(labels,end,edge.u)-labels);
+            const auto v=static_cast<std::uint32_t>(
+                std::lower_bound(labels,end,edge.v+n)-labels);
+            if(u>=nodes_ || v>=nodes_ || u==v)
+                throw Error(ErrorCode::driver,"Endpoint compression failed");
+            if(heads_[u]!=nil && heads_[v]!=nil) {
+                path_[0]=packed_pair(edge.u,edge.v);
+                search(1,u,v);
+                if(too_many_) return;
+            }
+            links_[2*i]=Link{heads_[u],v};heads_[u]=static_cast<std::uint32_t>(2*i);
+            links_[2*i+1]=Link{heads_[v],u};heads_[v]=static_cast<std::uint32_t>(2*i+1);
+        }
+    }
+    const std::vector<PairCycle>& cycles() const noexcept {return cycles_;}
+    bool too_many() const noexcept {return too_many_;}
+private:
+    void search(unsigned length,std::uint32_t u,std::uint32_t destination) {
+        control_.step();
+        if(too_many_ || visited_[u]) return;
+        if(u==destination) {
+            if(length==solver::Graph::cycle_size) {
+                if(cycles_.size()>=limit_) {too_many_=true;return;}
+                cycles_.push_back(PairCycle{path_});
+            }
+            return;
+        }
+        if(length==solver::Graph::cycle_size) return;
+        visited_[u]=1;
+        for(auto link=heads_[u];link!=nil;link=links_[link].next) {
+            path_[length]=packed_pair(records_[link/2].u,records_[link/2].v);
+            search(length+1,links_[link].to,destination);
+            if(too_many_) break;
+        }
+        visited_[u]=0;
+    }
+    std::vector<HostEdge> records_;
+    const solver::Job& job_;
+    Control& control_;
+    unsigned limit_;
+    std::unique_ptr<std::uint32_t[]> labels_,heads_;
+    std::unique_ptr<Link[]> links_;
+    std::unique_ptr<std::uint8_t[]> visited_;
+    std::uint32_t nodes_=0;
+    std::vector<PairCycle> cycles_;
+    std::array<std::uint64_t,solver::Graph::cycle_size> path_{};
+    bool too_many_=false;
+};
 void checked(cl_int rc,const char* op) {
     if(rc==CL_SUCCESS) return;
     throw Error(rc==CL_MEM_OBJECT_ALLOCATION_FAILURE || rc==CL_OUT_OF_RESOURCES || rc==CL_OUT_OF_HOST_MEMORY
@@ -182,7 +285,7 @@ struct Resources {
     std::shared_ptr<CleanupStatus> cleanup=std::make_shared<CleanupStatus>();
     std::unique_ptr<Session> session;
     std::array<Buffer,4> a,b;
-    Buffer ca,cb,status,tail,table,records;
+    Buffer ca,cb,status,tail,table,records,targets;
     cl_command_queue queue=nullptr;
     cl_program program=nullptr;
     cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
@@ -245,7 +348,7 @@ struct Resources {
         if(queue) record(clReleaseCommandQueue(queue));
         queue=nullptr;
         // Release buffers before context. Failures remain observable by caller.
-        a={};b={};ca={};cb={};status={};tail={};table={};records={};session.reset();
+        a={};b={};ca={};cb={};status={};tail={};table={};records={};targets={};session.reset();
     }
     static cl_mem mem(const Buffer& b) {return reinterpret_cast<cl_mem>(b.address());}
     cl_mem plane(const std::array<Buffer,4>& buffers,unsigned i) {
@@ -303,6 +406,7 @@ struct Resources {
             ca=session->allocate(4ULL*p.buckets);cb=session->allocate(4ULL*p.buckets);
             status=session->allocate(8);tail=session->allocate(8ULL*p.capacity);
             table=session->allocate(4ULL*p.slots);records=session->allocate(12ULL*p.capacity);
+            if(p.target_bytes) targets=session->allocate(p.target_bytes);
         }
         control.check();
     }
@@ -337,6 +441,17 @@ struct Resources {
         queue_dirty=false;
         if(optimized) {pending=pending_bucket_groups=0;++stats->synchronizations;}
         track(event,CommandKind::read,bytes);collect_events();
+    }
+    void write(const Buffer& buffer,const void* src,std::size_t bytes) {
+        auto start=Clock::now();cl_event event=nullptr;
+        checked(clEnqueueWriteBuffer(queue,mem(buffer),CL_TRUE,0,bytes,src,0,nullptr,profiling ? &event : nullptr),"OpenCL write");
+        const auto duration=std::chrono::duration<double>(Clock::now()-start).count();
+        stats->transfer_seconds+=duration;++stats->transfers;++profile.write_calls;profile.write_bytes+=bytes;
+        profile.host_wait_seconds+=duration;
+        profile.maximum_batch_wait_seconds=std::max(profile.maximum_batch_wait_seconds,duration);
+        queue_dirty=false;
+        if(optimized) {pending=pending_bucket_groups=0;++stats->synchronizations;}
+        track(event,CommandKind::write,bytes);collect_events();
     }
     void snapshot_status(const Buffer& staging) {
         if(snapshot_count==snapshots.size() || staging.size()<16 ||
@@ -391,7 +506,44 @@ struct Resources {
                   plane(a,0),plane(a,1),plane(a,2),plane(a,3),mem(ca),p.capacity_a,p.bits,p.shard_buckets,mem(status));
         launch(kernel,count/64,recovery ? CommandKind::recovery : CommandKind::generation);
     }
-    std::unique_ptr<Survivor[]> execute(const solver::Job& job,const SolverOptions& opts,
+    // Scan every generated edge once and retain only exact matches for the
+    // small candidate endpoint-pair set. Returns all matches, including
+    // multiplicity; the caller decides whether that is unambiguous.
+    std::vector<Survivor> targeted_recovery(const c29s::Keys& keys,
+                const std::vector<std::uint64_t>& target_keys,unsigned hash_chunk,Control& control) {
+        std::vector<HostEdge> pairs;
+        pairs.reserve(target_keys.size());
+        for(const auto key:target_keys)
+            pairs.push_back(HostEdge{static_cast<std::uint32_t>(key>>32),static_cast<std::uint32_t>(key)});
+        write(targets,pairs.data(),pairs.size()*sizeof(HostEdge));
+        fill(table,0xffffffffu);fill(status,0,4,4);
+        args(hash,mem(targets),static_cast<unsigned>(pairs.size()),mem(table),p.slots,mem(status));
+        launch(hash,pairs.size(),CommandKind::hash);
+        check();control.check();
+        fill(status,0,4,4);
+        const unsigned mask=p.edges-1;
+        for(unsigned first=0;first<p.edges;first+=hash_chunk) {
+            const unsigned count=std::min(hash_chunk,p.edges-first);
+            control.perform(count,[&]{
+                args(recover,keys[0],keys[1],keys[2],keys[3],mask,first,count,
+                     mem(targets),mem(table),p.slots,mem(records),p.capacity,mem(status));
+                launch(recover,count/64,CommandKind::recovery);
+                batch(control);
+            });
+        }
+        const unsigned recovered=check();control.check();
+        // More matches than targets proves ambiguity/incompleteness without
+        // needing to materialize a potentially large host array.
+        if(recovered>target_keys.size()) return {};
+        std::vector<Survivor> out(recovered);
+        if(recovered) read(records,out.data(),12ULL*recovered);
+        return out;
+    }
+    struct Execution {
+        std::unique_ptr<Survivor[]> records;
+        bool finalized=false;
+    };
+    Execution execute(const solver::Job& job,const SolverOptions& opts,unsigned max_solutions,
                 Control& control,solver::Result& result) {
         auto& s=result.statistics;stats=&s;
         profile={};profile.event_profiling=profiling;first_start=last_end=0;
@@ -489,10 +641,12 @@ struct Resources {
         }
         s.survivors=live;
         if(live>p.capacity) throw Error(ErrorCode::overflow,"OpenCL survivor capacity exceeded; graph discarded");
-        auto output=std::make_unique<Survivor[]>(live);
-        {Timer t{s.recovery_seconds};
-            fill(status,0,4,4);
-            if(live) {
+        Execution execution;
+        bool attempted_deferred=false;
+        bool run_eager=true;
+        fill(status,0,4,4);
+        if(live) {
+            {Timer t{s.recovery_seconds};
                 for(unsigned first=0;first<p.buckets;first+=bucket_chunk) {
                     control.perform(std::min(bucket_chunk,p.buckets-first),[&]{
                         args(gather,plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
@@ -501,24 +655,119 @@ struct Resources {
                     });
                 }
                 if(check()!=live) throw Error(ErrorCode::driver,"OpenCL tail population mismatch");
-                control.check();fill(table,0xffffffffu);
-                args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live,CommandKind::hash);
-                check();control.check();fill(status,0,4,4);
-                for(unsigned first=0;first<p.edges;first+=hash_chunk) {
-                    unsigned count=std::min(hash_chunk,p.edges-first);
-                    control.perform(count,[&] {
-                        generated(recover,keys,first,count,true);
-                        if(opts.pipeline) {
-                            snapshot_status(b[0]);
-                            if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
-                        } else if(opts.hash_batch) {check();control.check();} else batch(control);
-                    });
+                control.check();
+            }
+            if(opts.deferred_recovery) {
+                attempted_deferred=true;
+                s.deferred_search_graphs=1;
+                std::vector<HostEdge> survivor_pairs(live);
+                {Timer t{s.recovery_seconds};read(tail,survivor_pairs.data(),8ULL*live);}
+                std::unique_ptr<EndpointCycles> search;
+                {Timer cpu{s.cpu_recovery_seconds};
+                    search=std::make_unique<EndpointCycles>(std::move(survivor_pairs),job,control,max_solutions);
+                    search->run();
                 }
-                if(check()!=live) throw Error(ErrorCode::driver,"OpenCL recovered population mismatch");
-                control.check();read(records,output.get(),12ULL*live);
-            } else {check();control.check();}
+                if(search->too_many()) {
+                    s.endpoint_cycles_found=max_solutions+1;
+                    ++s.targeted_recovery_fallbacks;
+                } else if(search->cycles().empty()) {
+                    s.endpoint_cycles_found=0;
+                    execution.finalized=true;run_eager=false;
+                } else {
+                    s.endpoint_cycles_found=search->cycles().size();
+                    std::vector<std::uint64_t> target_keys;
+                    std::unordered_map<std::uint64_t,std::size_t> target_index;
+                    bool ambiguous=false;
+                    {Timer cpu{s.cpu_recovery_seconds};
+                        for(const auto& cycle:search->cycles()) {
+                            auto ordered=cycle.edges;
+                            std::sort(ordered.begin(),ordered.end());
+                            if(std::adjacent_find(ordered.begin(),ordered.end())!=ordered.end())
+                                ambiguous=true;
+                            for(const auto key:cycle.edges) {
+                                if(target_index.emplace(key,target_keys.size()).second)
+                                    target_keys.push_back(key);
+                            }
+                        }
+                    }
+                    if(opts.diagnostic_deferred_duplicate_target && !target_keys.empty() &&
+                       target_keys.size()<p.target_capacity)
+                        target_keys.push_back(target_keys.front());
+                    if(ambiguous || target_keys.size()>p.target_capacity) {
+                        ++s.targeted_recovery_fallbacks;
+                    } else {
+                        std::vector<Survivor> recovered;
+                        {Timer t{s.recovery_seconds};
+                            recovered=targeted_recovery(keys,target_keys,hash_chunk,control);
+                        }
+                        ++s.targeted_recovery_graphs;
+                        std::vector<unsigned> counts(target_keys.size(),0);
+                        std::unordered_map<std::uint64_t,std::uint32_t> ids;
+                        std::vector<solver::Candidate> built;
+                        bool mapped=true;
+                        {Timer cpu{s.cpu_recovery_seconds};
+                            for(const auto& record:recovered) {
+                                const auto key=packed_pair(record.u,record.v);
+                                const auto found=target_index.find(key);
+                                if(found==target_index.end() || ++counts[found->second]!=1 || ids.contains(key)) {
+                                    mapped=false;break;
+                                }
+                                ids.emplace(key,record.id);
+                            }
+                            if(mapped)
+                                for(const auto count:counts) if(count!=1) {mapped=false;break;}
+                            if(mapped) {
+                                for(const auto& cycle:search->cycles()) {
+                                    solver::Candidate candidate{job.identity,job.nonce,{}};
+                                    for(unsigned j=0;j<solver::Graph::cycle_size;++j)
+                                        candidate.edges[j]=ids.at(cycle.edges[j]);
+                                    std::sort(candidate.edges.begin(),candidate.edges.end());
+                                    if(std::adjacent_find(candidate.edges.begin(),candidate.edges.end())!=candidate.edges.end() ||
+                                       solver::validate_candidate(job,candidate)!=c29s::Error::ok ||
+                                       (job.graph.mainnet_parameters() &&
+                                        !c29s::verify(job.pre_pow,job.nonce,candidate.edges))) {
+                                        mapped=false;break;
+                                    }
+                                    built.push_back(candidate);
+                                }
+                            }
+                        }
+                        if(mapped) {
+                            for(auto& candidate:built) result.candidates.push_back(std::move(candidate));
+                            execution.finalized=true;run_eager=false;
+                            if(result.candidates.size()>=max_solutions)
+                                throw Halt{solver::Status::solution_limit};
+                        } else ++s.targeted_recovery_fallbacks;
+                    }
+                }
+                control.check();
+            }
+            if(run_eager) {
+                execution.records=std::make_unique<Survivor[]>(live);
+                if(attempted_deferred) fill(status,0);
+                {Timer t{s.recovery_seconds};
+                    fill(table,0xffffffffu);
+                    args(hash,mem(tail),live,mem(table),p.slots,mem(status));launch(hash,live,CommandKind::hash);
+                    check();control.check();fill(status,0,4,4);
+                    for(unsigned first=0;first<p.edges;first+=hash_chunk) {
+                        unsigned count=std::min(hash_chunk,p.edges-first);
+                        control.perform(count,[&] {
+                            generated(recover,keys,first,count,true);
+                            if(opts.pipeline) {
+                                snapshot_status(b[0]);
+                                if(snapshot_count==2 || first+count==p.edges) complete_snapshots();
+                            } else if(opts.hash_batch) {check();control.check();} else batch(control);
+                        });
+                    }
+                    if(check()!=live) throw Error(ErrorCode::driver,"OpenCL recovered population mismatch");
+                    control.check();read(records,execution.records.get(),12ULL*live);
+                }
+            }
+        } else {
+            {Timer t{s.recovery_seconds};check();control.check();}
+            if(opts.deferred_recovery) execution.finalized=true;
         }
-        return output;
+        return execution;
     }
 };
 #else
@@ -572,7 +821,7 @@ solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& 
     auto& r=configuration_->resources;
     try {
         control.check();
-        if(r && (r->p.edges!=p.edges || r->p.capacity!=p.capacity)) {
+        if(r && (r->p.edges!=p.edges || r->p.capacity!=p.capacity || r->p.target_capacity!=p.target_capacity)) {
             auto cleanup=r->cleanup;r.reset();
             if(cleanup->failures.load()) throw Error(ErrorCode::driver,"OpenCL previous cleanup failed");
         }
@@ -583,14 +832,16 @@ solver::Result OpenClSolver::solve(const solver::Job& job,const solver::Limits& 
         } else {r->p=p;result.statistics.resources_reused=true;}
         result.candidates.reserve(limits.max_solutions);
         result.statistics.graphs_started=1;
-        auto survivors=r->execute(job,configuration_->options,control,result);
-        {Timer t{result.statistics.cpu_recovery_seconds};
-            Recovery recovery(survivors.get(),static_cast<unsigned>(result.statistics.survivors),job,limits,result,control);
-            // Records are independently range-checked and proofs rehashed on CPU.
-            recovery.run();
-        }
-        if(configuration_->options.survivor_observer) {
-            control.check();configuration_->options.survivor_observer({survivors.get(),static_cast<std::size_t>(result.statistics.survivors)});
+        auto execution=r->execute(job,configuration_->options,limits.max_solutions,control,result);
+        if(!execution.finalized) {
+            {Timer t{result.statistics.cpu_recovery_seconds};
+                Recovery recovery(execution.records.get(),static_cast<unsigned>(result.statistics.survivors),job,limits,result,control);
+                // Records are independently range-checked and proofs rehashed on CPU.
+                recovery.run();
+            }
+            if(configuration_->options.survivor_observer) {
+                control.check();configuration_->options.survivor_observer({execution.records.get(),static_cast<std::size_t>(result.statistics.survivors)});
+            }
         }
         control.check();result.statistics.graphs_completed=1;
     } catch(const Halt& halt) {result.status=halt.status;}

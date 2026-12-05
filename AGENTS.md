@@ -64,30 +64,36 @@
 
 ## Current checkpoint
 
-Phase 3E.1 complete on phase3e/opencl-compute-architecture from f96273f.
-Control remains --batched --early-trim --hash-batch --kernel-efficiency
---pipeline --shard-indexing, with the accepted 1.00808 graphs/s baseline.
-The NVIDIA V2.2 two-pass streaming SipHash technique at 51f1d73 was studied
-and compared with AMD. AMD stores the 64-hash block in scratch rather than
-VGPRs, so removing it does not unlock NVIDIA's register-limited occupancy
-gain; the direct Phase 3C.3 replay had already regressed recovery.
+Phase 3E.2 complete on phase3e/opencl-deferred-recovery from 4df2faf.
+The accepted eager-recovery solver remains control with --batched --early-trim
+--hash-batch --kernel-efficiency --pipeline --shard-indexing, 1.00808 graphs/s
+baseline. Opt-in --deferred-recovery canonicalizes the survivor endpoint
+multigraph and runs the exact incremental 32-cycle DFS without IDs; only graphs
+with at least one endpoint cycle pay one targeted edge-ID regeneration sweep.
+Ambiguous, duplicate-ID, incomplete, over-bound or failed-validation mappings
+fall back to the unchanged eager path. The target-pair buffer adds 16,384 device
+bytes; resource reuse checks its capacity.
 
-A bounded persisted-final experiment streamed generation twice into a 64 MiB
-device table (8 bytes per 64 edges) and replayed recovery once against the
-stored final, with no per-thread hash array and no recovery recompute. The
-three-pair AB BA AB screen improved generation by 7.48% and recovery by 2.44%
-(medians), but complete-graph throughput rose only 2.63% median (paired changes
-+3.80%, +2.63%, +0.07%), below the 5% gate. Trimming (0.43 s) was unchanged and
-dominates the remaining gap. The prototype was removed.
+Three alternating paired screens improved median complete-graph throughput
+0.989531 -> 1.165697 graphs/s (+17.78%), with paired changes +17.78%, +17.05%,
++19.67%. Nonce 42 (solution-free) recovery fell 0.2078 -> 0.0082 s; nonce 41
+(solution-bearing) fell 0.2041 -> 0.1498 s. A supervised 8-nonce population
+(40-47) found solutions at 41 and 43 in both modes with equal yield; deferred
+steady throughput was 1.240368 vs 0.996681 graphs/s. Observed targeted/no-sweep
+counts were 2/6 in that deliberately solution-enriched window; no base-rate claim
+is made (the theoretical 32-cycle rate is about 3.1%). Device payload is
+7,791,722,504 bytes; sampled peak VRAM 7,891,910,656 bytes. PPT is sensor data,
+not board power.
 
-Reduced native validation passed 129 assertions at bits 10/12/15/16/17 with
-exact survivor/proof parity, cancellation, overflow and reuse. All 18 screen
-graphs completed with 132,054/122,091 survivors and a valid nonce-41 proof.
-Peak VRAM was 7,896,363,008 bytes; maximum labelled temperature 42 C and the
-independent fan held 2358-2378 rpm. Frontier inference was not used and no live
-mining, hardware tuning, main merge, NVIDIA or infrastructure change was made.
-Historical mainnet fixture gate remains OPEN.
+Validation passed 38 host, 174 reduced native, 47 full deferred and 42 full
+control assertions. Seed 0 nonce 41 retained the exact 132,054 survivors and
+known 32-edge proof; nonce 43 produced a valid second proof; nonces 40/42 were
+negative. Longer 64/96-nonce population attempts were aborted safely by repeated
+pre-existing independent fan-controller PWM-readback restarts; the supervisor
+failed closed and no check was bypassed. Short arms stayed at or below 50 C,
+fan 2359-2384 rpm, and returned VRAM to 8,355,840 bytes. No hardware tuning, live
+mining, Frontier execution, NVIDIA change, main merge or infrastructure change
+was made. Historical mainnet fixture gate remains OPEN.
 
-See docs/AMD-COMPUTE-ARCHITECTURE.md and
-benchmarks/phase3e1-opencl-hash-finals-screen.json. Commit, push and stop.
-Further optimization or benchmarking requires a new assignment.
+See docs/AMD-DEFERRED-RECOVERY.md and the phase3e2 benchmark receipts. Commit,
+push and stop. Further optimization or benchmarking requires a new assignment.

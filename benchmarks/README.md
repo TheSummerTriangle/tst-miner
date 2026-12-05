@@ -14,3 +14,10 @@ host information and credentials outside public artifacts.
 synthetic CUDA recovery (seed 0, nonce 41), independently verified against official
 Swap code. It is **not** the historical mainnet fixture. Provenance, limits and
 persistent-resource measurements: [CUDA-PERSISTENT.md](../docs/CUDA-PERSISTENT.md).
+
+[phase3e2-opencl-deferred-recovery.json](phase3e2-opencl-deferred-recovery.json),
+[phase3e2-deferred-population-40-47.json](phase3e2-deferred-population-40-47.json)
+and [phase3e2-opencl-deferred-recovery-summary.json](phase3e2-opencl-deferred-recovery-summary.json)
+retain the Phase 3E.2 paired throughput screen, bounded population and sanitized
+summary. The population window includes known solution nonces 41 and 43; it is not
+a base-rate estimate. PPT is sampled sensor data, not board power.

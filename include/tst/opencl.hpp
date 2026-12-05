@@ -125,7 +125,7 @@ struct Survivor {
 static_assert(sizeof(Survivor) == 12);
 
 // In-order queue event durations. Host wait overlaps device execution; do not add them.
-enum class CommandKind : unsigned { generation, trimming, gather, hash, recovery, fill, read, trim_classify, trim_filter, status_copy, count };
+enum class CommandKind : unsigned { generation, trimming, gather, hash, recovery, fill, read, trim_classify, trim_filter, status_copy, write, count };
 struct CommandProfile {
     std::uint64_t commands = 0, bytes = 0;
     double execution_seconds = 0, maximum_seconds = 0, idle_before_seconds = 0;
@@ -139,7 +139,8 @@ struct TrimProfile {
 struct ExecutionProfile {
     bool event_profiling = false;
     std::uint64_t kernel_dispatches = 0, fill_commands = 0, blocking_reads = 0, finish_calls = 0;
-    std::uint64_t read_bytes = 0, status_reads = 0, status_read_bytes = 0, status_copies = 0, pipeline_waits = 0;
+    std::uint64_t read_bytes = 0, write_bytes = 0, write_calls = 0;
+    std::uint64_t status_reads = 0, status_read_bytes = 0, status_copies = 0, pipeline_waits = 0;
     double status_read_host_seconds = 0, survivor_read_host_seconds = 0;
     double host_enqueue_seconds = 0, host_argument_seconds = 0, host_wait_seconds = 0;
     double device_execution_seconds = 0, device_span_seconds = 0, device_idle_gap_seconds = 0;
@@ -159,12 +160,14 @@ struct SolverOptions {
     bool batched = false; // opt-in Phase 3C.1 execution; original path is control
     bool trim_split_diagnostic = false; // first 8 passes only; reuse recovery scratch
     bool shard_indexing = false; // Phase 3D.1, power-of-two endpoint address arithmetic
+    bool deferred_recovery = false; // Phase 3E.2, endpoint-only search and conditional targeted IDs
     bool pipeline = false; // Phase 3C.5, two-entry device status checkpoints
     std::uint32_t diagnostic_late_bucket_capacity = 0; // test-only paired overflow injection; no CLI
     bool kernel_efficiency = false; // Phase 3C.4, one bounded full-pass trim dispatch
     bool hash_batch = false; // Phase 3C.3, merge eight bounded generation/recovery chunks
     bool early_trim = false; // Phase 3C.2, odd strides for GCN5 scatter locality
     std::uint32_t diagnostic_bucket_capacity = 0; // fault injection only; zero retains planned capacities
+    bool diagnostic_deferred_duplicate_target = false; // test-only incomplete target mapping; no CLI
     bool profiling = false; // optional event timestamps, no additional device buffers
     std::function<void(const ExecutionProfile&)> profile_observer;
     std::function<void(unsigned)> trim_dispatch_observer; // diagnostics: first fused trim dispatch enqueued in each pass

@@ -1,0 +1,241 @@
+{
+  "schema": "tst-opencl-deferred-recovery-summary-v1",
+  "phase": "3E.2",
+  "base_commit": "4df2faf",
+  "branch": "phase3e/opencl-deferred-recovery",
+  "binary_sha256": "2d3097db5d8ceefe6f241375e19e78d6e2284f905b038758a898be21cce14aa1",
+  "retained_mode": "opt-in --deferred-recovery; eager recovery remains default control",
+  "control_flags": [
+    "--batched",
+    "--early-trim",
+    "--hash-batch",
+    "--kernel-efficiency",
+    "--pipeline",
+    "--shard-indexing"
+  ],
+  "optimized_flags": [
+    "--batched",
+    "--early-trim",
+    "--hash-batch",
+    "--kernel-efficiency",
+    "--pipeline",
+    "--shard-indexing",
+    "--deferred-recovery"
+  ],
+  "paired_compare": {
+    "pairs": [
+      {
+        "pair": 1,
+        "order": [
+          "control",
+          "batched"
+        ],
+        "change_percent": 17.777657348341958
+      },
+      {
+        "pair": 2,
+        "order": [
+          "batched",
+          "control"
+        ],
+        "change_percent": 17.050831987438443
+      },
+      {
+        "pair": 3,
+        "order": [
+          "control",
+          "batched"
+        ],
+        "change_percent": 19.66837081019004
+      }
+    ],
+    "median_control_graphs_per_second": 0.9895307645114686,
+    "median_deferred_graphs_per_second": 1.1656974863482252,
+    "median_paired_change_percent": 17.777657348341958,
+    "measured_nonces": [
+      41,
+      42
+    ],
+    "warmup_nonces": [
+      40
+    ],
+    "graphs": {
+      "41": {
+        "control": {
+          "generation_s": 0.278443,
+          "trimming_s": 0.43101,
+          "recovery_s": 0.204124,
+          "cpu_recovery_s": 0.105034,
+          "elapsed": 1.013898
+        },
+        "batched": {
+          "generation_s": 0.278828,
+          "trimming_s": 0.428303,
+          "recovery_s": 0.149773,
+          "cpu_recovery_s": 0.080061,
+          "elapsed": 0.9341
+        }
+      },
+      "42": {
+        "control": {
+          "generation_s": 0.277555,
+          "trimming_s": 0.4328,
+          "recovery_s": 0.207808,
+          "cpu_recovery_s": 0.099623,
+          "elapsed": 1.017386
+        },
+        "batched": {
+          "generation_s": 0.256271,
+          "trimming_s": 0.434634,
+          "recovery_s": 0.008186,
+          "cpu_recovery_s": 0.079952,
+          "elapsed": 0.778967
+        }
+      }
+    },
+    "peak_vram_bytes": {
+      "control": 7889813504,
+      "batched": 7891910656
+    },
+    "mean_ppt_w": {
+      "control": [
+        81.77777777777777,
+        81.94444444444444,
+        83.05555555555556
+      ],
+      "batched": [
+        87.13333333333334,
+        85.66666666666667,
+        87.33333333333333
+      ]
+    },
+    "sampled_energy_j": {
+      "control": [
+        293.7530687863109,
+        294.83223906917556,
+        297.08079923964397
+      ],
+      "batched": [
+        260.10053064202657,
+        254.97197864314512,
+        260.1219713604223
+      ]
+    }
+  },
+  "population": {
+    "nonce_start": 40,
+    "graphs": 8,
+    "chunk_graphs": 8,
+    "yield_equal": true,
+    "control": {
+      "valid": true,
+      "nonces": [
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47
+      ],
+      "completed": 8,
+      "solution_nonces": [
+        41,
+        43
+      ],
+      "solution_free_graphs": 6,
+      "solution_bearing_graphs": 2,
+      "solution_free_mean_graph_s": 1.0414581666666667,
+      "solution_bearing_mean_graph_s": 1.001334,
+      "steady_graph_seconds": 7.023312,
+      "steady_graphs_per_second": 0.9966807682757082,
+      "mean_generation_s": 0.279472,
+      "mean_trimming_s": 0.4217784285714286,
+      "mean_recovery_s": 0.20663483333333332,
+      "mean_solution_recovery_s": 0.20286749999999998,
+      "mean_cpu_recovery_s": 0.09679071428571429,
+      "deferred_search_graphs": 0,
+      "endpoint_cycles": 0,
+      "targeted_recovery_graphs": 0,
+      "recovery_fallbacks": 0,
+      "no_sweep_graphs": 8,
+      "peak_vram_bytes": [
+        7889813504
+      ],
+      "mean_ppt_w": [
+        95.64285714285714
+      ],
+      "sampled_energy_j": [
+        804.55129464723
+      ]
+    },
+    "deferred": {
+      "valid": true,
+      "nonces": [
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47
+      ],
+      "completed": 8,
+      "solution_nonces": [
+        41,
+        43
+      ],
+      "solution_free_graphs": 6,
+      "solution_bearing_graphs": 2,
+      "solution_free_mean_graph_s": 0.8013956666666666,
+      "solution_bearing_mean_graph_s": 0.9152499999999999,
+      "steady_graph_seconds": 5.643485,
+      "steady_graphs_per_second": 1.2403683185124086,
+      "mean_generation_s": 0.2718211428571428,
+      "mean_trimming_s": 0.4124514285714285,
+      "mean_recovery_s": 0.007488000000000001,
+      "mean_solution_recovery_s": 0.1446635,
+      "mean_cpu_recovery_s": 0.0752412857142857,
+      "deferred_search_graphs": 8,
+      "endpoint_cycles": 2,
+      "targeted_recovery_graphs": 2,
+      "recovery_fallbacks": 0,
+      "no_sweep_graphs": 6,
+      "peak_vram_bytes": [
+        7891910656
+      ],
+      "mean_ppt_w": [
+        101.61764705882354
+      ],
+      "sampled_energy_j": [
+        690.9270146252238
+      ]
+    }
+  },
+  "validation": {
+    "host_assertions": 38,
+    "reduced_native_assertions": 174,
+    "full_deferred_assertions": 47,
+    "full_control_assertions": 42,
+    "known_positive": "seed 0 nonce 41 retained 32-edge proof, official Swap verifier accepted",
+    "additional_positive": "seed 0 nonce 43, both modes returned one candidate and official verification accepted",
+    "negative": "seed 0 nonces 40 and 42 completed with zero candidates in both modes",
+    "full_survivors": 132054,
+    "target_reuse_capacity_checked": true,
+    "forced_incomplete_target_fallback": true,
+    "ambiguous_or_incomplete_target_mapping": "falls back to eager recovery; never publishes unverified proof"
+  },
+  "safety": {
+    "device": "dedicated RX Vega 56/64, 56 CU, 8 GiB",
+    "supervisor": "tools/opencl_supervise.py with --require-fan, 85 C stop cap and process deadline",
+    "max_labelled_temperature_c": 43.0,
+    "fan_rpm_range": [
+      2359,
+      2384
+    ],
+    "longer_chunked_population": "repeated pre-existing independent fan-controller PWM-readback restarts aborted chunks; supervisor failed closed and no chunk bypassed the check",
+    "limit": "no live mining, hardware tuning, main merge, NVIDIA modification, Frontier execution or historical mainnet fixture claim"
+  }
+}

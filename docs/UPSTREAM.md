@@ -376,3 +376,16 @@ existing notices. Per-file decisions are in
 [third_party/README.md](../third_party/README.md#phase-3d1-amd-shard-indexing);
 [measurements](AMD-SHARD-INDEXING.md) retain all three matched outcomes and the
 first-trim diagnostic regression. Official Swap verifier source is unchanged.
+
+## Phase 3E.2 deferred proof-edge recovery
+
+The new path applies the already admitted Tromp `mean.cu` idea of recovering IDs
+only for the proof edges after topology search. It uses the admitted project CPU
+graph construction/incremental DFS and existing OpenCL hash/probe kernels; no new
+upstream file, binary, dependency or license election is introduced.
+`src/opencl/kernels.cl` remains unchanged from accepted Phase 3D.1. The
+`--deferred-recovery` option is opt-in; eager recovery remains the default control.
+Ambiguous or incomplete target-ID mappings fall back to the eager path. Measured
+behavior, validation and safety limits are recorded in
+[AMD deferred recovery](AMD-DEFERRED-RECOVERY.md) and the sanitized benchmark
+summary. The historical mainnet fixture gate remains open.

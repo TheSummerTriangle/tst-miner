@@ -51,6 +51,9 @@ struct Statistics {
     double cpu_recovery_seconds = 0; // CPU allocation, adjacency construction and cycle search only
     std::uint64_t device_payload_bytes = 0, host_payload_bytes = 0;
     std::uint64_t survivors = 0, trim_passes = 0;
+    // Phase 3E.2 deferred recovery accounting.
+    std::uint64_t deferred_search_graphs = 0, endpoint_cycles_found = 0;
+    std::uint64_t targeted_recovery_graphs = 0, targeted_recovery_fallbacks = 0;
 };
 struct Result {
     Status status = Status::complete;

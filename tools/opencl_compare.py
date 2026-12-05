@@ -12,6 +12,8 @@ requires the independent fan controller for both paths.
 --kernel-efficiency compares that hash-batched control with full-pass trimming.
 --pipeline compares all accepted optimizations with paired status snapshots.
 --shard-indexing compares pipeline control with strength-reduced shard addressing.
+--deferred-recovery compares the accepted pipeline with endpoint-only search and
+conditional targeted edge-ID recovery.
 """
 import argparse
 import hashlib
@@ -63,16 +65,17 @@ def main():
     parser.add_argument('--kernel-efficiency', action='store_true', help='compare hash-batched early trimming with full-pass trim dispatches; require independent fan')
     parser.add_argument('--pipeline', action='store_true', help='compare full-pass control with paired status snapshots; require independent fan')
     parser.add_argument('--shard-indexing', action='store_true', help='compare pipeline control with power-of-two shard addressing')
+    parser.add_argument('--deferred-recovery', action='store_true', help='compare pipeline control with deferred proof-edge recovery')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing))>1:
+    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing,args.deferred_recovery))>1:
         parser.error('select one comparison')
     output = Path(args.output)
     if output.exists() and not args.resume:
         parser.error('output already exists; use --resume to preserve completed arms')
     receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
-                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, deferred_recovery_comparison=args.deferred_recovery, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
     if args.hash_batch:
         receipt['control_flags']=['--batched','--early-trim']
         receipt['optimized_flags']=['--batched','--early-trim','--hash-batch']
@@ -85,9 +88,12 @@ def main():
     if args.shard_indexing:
         receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline']
         receipt['optimized_flags']=receipt['control_flags']+['--shard-indexing']
+    if args.deferred_recovery:
+        receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline','--shard-indexing']
+        receipt['optimized_flags']=receipt['control_flags']+['--deferred-recovery']
     if args.resume:
         previous=json.loads(output.read_text())
-        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','sequence','warmup_nonces','measured_nonces')):
+        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','deferred_recovery_comparison','sequence','warmup_nonces','measured_nonces')):
             parser.error('resume configuration/binary mismatch')
         receipt=previous
     for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
@@ -109,10 +115,10 @@ def main():
                        args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29', '--allow-full-size',
                        '--memory-bytes', '8589934592', '--work-steps', '1099511627776', '--max-solutions', '64',
                        '--timeout-ms', '80000', '--graphs', '3', '--nonce', '40']
-            if args.early_trim or args.hash_batch or args.kernel_efficiency or args.pipeline or args.shard_indexing:
+            if args.early_trim or args.hash_batch or args.kernel_efficiency or args.pipeline or args.shard_indexing or args.deferred_recovery:
                 command.insert(command.index('--seconds'),'--require-fan')
                 command.append('--batched')
-                if args.shard_indexing:
+                if args.shard_indexing or args.deferred_recovery:
                     command+=receipt['optimized_flags' if mode=='batched' else 'control_flags'][1:]
                 else:
                     if args.hash_batch or args.kernel_efficiency or args.pipeline or mode=='batched':command.append('--early-trim')

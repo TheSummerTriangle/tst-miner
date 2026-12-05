@@ -240,3 +240,14 @@ binary was newly imported. The original division/remainder path remains control.
 changes under their existing GPL-3.0-or-later notices. The retained experiment
 and unchanged verification obligations are recorded in
 [Phase 3D.1 evidence](../docs/AMD-SHARD-INDEXING.md).
+
+## Phase 3E.2 AMD deferred proof-edge recovery
+
+No new upstream source, binary or dependency is imported. `src/opencl/solver.cpp`
+adds original host-side endpoint cycle search, bounded target-pair recovery and
+ambiguous-mapping fallback around the already admitted Tromp `mean.cu` recovery
+concept and `graph.hpp` incremental DFS. `src/opencl/kernels.cl` is unchanged
+from the accepted Phase 3D.1 solver. API/CLI, tests, population/throughput harness
+and documentation are original GPL-3.0-or-later project code. The existing Phase
+3B per-file GPL-2.0-or-later election, notices and full alternative license text
+remain applicable. See [deferred-recovery evidence](../docs/AMD-DEFERRED-RECOVERY.md).
