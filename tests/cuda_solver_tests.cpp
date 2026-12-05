@@ -466,10 +466,13 @@ void native_reduced(int ordinal) {
     });
     SolverOptions options; options.v2=std::getenv("TST_CUDA_TEST_V2")!=nullptr; options.ordinal = ordinal; options.fused_rebucket=std::getenv("TST_CUDA_TEST_FUSED")!=nullptr; options.bucketed_trimming=std::getenv("TST_CUDA_TEST_BUCKETED")!=nullptr; options.endpoint_locality=std::getenv("TST_CUDA_TEST_ENDPOINT")!=nullptr; options.chunk_edges = std::getenv("TST_CUDA_TEST_WIDE_CHUNKS") ? 1u << 20 : 256;
     if (std::getenv("TST_CUDA_TEST_V3")) { options.v2=true; options.staged_seeding=true; }
+    const bool trace_progress=std::getenv("TST_CUDA_TEST_PROGRESS")!=nullptr;
     CudaSolver gpu(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
         return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p);
     });
+    if(trace_progress) { std::cout<<"progress: stage:differentials\n"; std::cout.flush(); }
     for (auto bits : {10u, 12u, 14u}) for (unsigned seed : {0u, 1u}) {
+        if(trace_progress) { std::cout<<"progress: differential bits="<<bits<<" seed="<<seed<<"\n"; std::cout.flush(); }
         auto job = solver::synthetic_job(seed, bits == 10 ? 18 : 0, {bits}); job.identity.generation = 7;
         solver::Limits limits; limits.work_steps = 8'000'000;
         const auto result = gpu.solve(job, limits, stop.get_token());
@@ -488,6 +491,7 @@ void native_reduced(int ordinal) {
     }
     gpu.release_resources();
     if(options.v2) {
+    if(trace_progress) { std::cout<<"progress: stage:overflow\n"; std::cout.flush(); }
         CudaSolver overflow(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,true);
         });
@@ -495,6 +499,7 @@ void native_reduced(int ordinal) {
         overflow.release_resources();
         // Force independent destination and hash failures inside valid larger
         // allocations. Each path must report failure rather than clamp/drop.
+    if(trace_progress) { std::cout<<"progress: stage:injected\n"; std::cout.flush(); }
         for(bool hash_failure : {false,true}) {
             CudaSolver injected(options,native_driver(),[=](const Workspace& w,const MemoryPlan& p,auto cleanup) {
                 auto fault=p;
@@ -504,12 +509,14 @@ void native_reduced(int ordinal) {
             rejects(ErrorCode::driver,[&] {injected.solve(solver::synthetic_job(0,18),{},stop.get_token());});
             injected.release_resources();
         }
+    if(trace_progress) { std::cout<<"progress: stage:tail\n"; std::cout.flush(); }
         auto small=options;small.survivor_capacity=1;
         CudaSolver tail(small);
         const auto r=tail.solve(solver::synthetic_job(0,18));
         check(r.status==solver::Status::memory_limit && r.statistics.survivors>1 &&
               r.candidates.empty() && !r.statistics.graphs_completed,"V2 tail overflow silently lost edges");
         tail.release_resources();
+    if(trace_progress) { std::cout<<"progress: stage:staged-faults\n"; std::cout.flush(); }
         if (options.staged_seeding) {
             // A one-slot coarse group must fail closed on the first flush.
             CudaSolver coarse_fault(options,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
@@ -538,6 +545,7 @@ void native_reduced(int ordinal) {
         }
         // Multiple input/output buckets, uneven loop tails and both orientations.
         auto medium=options;medium.trim_rounds=2;medium.survivor_capacity=262144;
+    if(trace_progress) { std::cout<<"progress: stage:medium-cross\n"; std::cout.flush(); }
         CudaSolver cross(medium,native_driver(),[](const Workspace& w,const MemoryPlan& p,auto cleanup) {
             return std::make_unique<DifferentialNative>(native_executor(w,p,cleanup),p,false,true);
         });
@@ -563,6 +571,7 @@ void native_reduced(int ordinal) {
               "multi-group scan test failed to reach bounded recovery stop");
         medium.release_resources();
     }
+    if(trace_progress) { std::cout<<"progress: stage:session\n"; std::cout.flush(); }
     auto cleanup = std::make_shared<CleanupStatus>();
     auto driver = native_driver();
     {
@@ -572,6 +581,7 @@ void native_reduced(int ordinal) {
         rejects(ErrorCode::memory_limit,[&] { session.allocate(1); });
     }
     check(cleanup->failures.load()==0, "native buffer/context cleanup failure");
+    if(trace_progress) { std::cout<<"progress: stage:cancel\n"; std::cout.flush(); }
     for (unsigned stage : (options.v2 ? std::vector<unsigned>{0,1,4,5} : std::vector<unsigned>{0,1,2,3,4})) {
         bool packed=false;
         std::stop_source stale;
@@ -591,6 +601,7 @@ void native_reduced(int ordinal) {
         cancellable.release_resources();
     }
     {
+    if(trace_progress) { std::cout<<"progress: stage:cached\n"; std::cout.flush(); }
         std::stop_source stale;
         bool packed=false,armed=false;
         CudaSolver cached(options,driver,[&](const Workspace& w,const MemoryPlan& p,auto errors) {
