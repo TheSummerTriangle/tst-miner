@@ -448,8 +448,7 @@ public:
     void read(std::span<algorithm::Survivor> output) override {inner_->read(output);}
     void on_solve_complete() override {
         try { result_=inner_->validate_staged(last_keys_); }
-        catch (const std::exception& error) { std::cerr << "staged validate threw: " << error.what() << '\n'; }
-        catch (...) { std::cerr << "staged validate threw (unknown)\n"; }
+        catch (...) {}
     }
     const StagedResult& result() const { return result_; }
 private:
@@ -680,10 +679,6 @@ void native_full(int ordinal) {
         else check(candidates==r.candidates,"full-size proof sets differ");
         if (options.staged_seeding && staged_capture) {
             const auto& sr=staged_capture->result();
-            std::cout << "staged full validate fields: supported=" << sr.supported
-                      << " counts_match=" << sr.counts_match << " xor_match=" << sr.xor_match
-                      << " staged_total=" << sr.staged_total_edges << " v2_total=" << sr.v2_total_edges
-                      << " staged_s=" << sr.staged_seconds << " v2_s=" << sr.v2_gen_seconds << '\n';
             check(sr.supported && sr.counts_match && sr.xor_match && !sr.exact_multiset &&
                   sr.staged_total_edges==(1u<<29) && sr.v2_total_edges==(1u<<29) &&
                   sr.staged_seconds>0 && sr.v2_gen_seconds>0,
