@@ -82,10 +82,15 @@ public:
         launch(seed_a_,(count/64+255)/256,args);
         if(stage_times) { sync(); const double chunk_total=std::chrono::duration<double>(Clock::now()-t_alloc0).count(); stage_a_+=chunk_total; stage_last_=chunk_total; }
         if(begin+count==p_.edges) {
-            void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&src_,&in_counts_,
-                           &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
-                           &p_.coarse_cols,&seed_splits_,&error_};
-            launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);
+            // A sticky error means the coarse stage already failed closed; the
+            // refine must not read never-written coarse slots of a dead graph.
+            unsigned sticky=0; copy(&sticky,error_,4);
+            if(!sticky) {
+                void* rargs[]={&coarse_,&coarse_counts_,&p_.coarse_capacity,&src_,&in_counts_,
+                               &p_.capacity_a,&p_.local_bits,&coarse_row_shift_,&p_.coarse_rows,
+                               &p_.coarse_cols,&seed_splits_,&error_};
+                launch(seed_b_,p_.coarse_groups*seed_splits_,rargs);
+            }
             sync(); // drain before releasing the coarse region
             if(stage_times) {
                 const double total=std::chrono::duration<double>(Clock::now()-t_alloc0).count();
