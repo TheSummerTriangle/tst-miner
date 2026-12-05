@@ -91,7 +91,7 @@ public:
                 unsigned zero=0;
                 void* args[]={&src_,&dst_,&in_counts_,&out_counts_,&in_cap_,&out_cap_,
                               &p_.local_bits,&side_,&zero,&error_,&w_.counter};
-                launch(trim_,p_.buckets,args,1024);
+                launch(trim_,p_.buckets,args);
             }
             deferred_trim_=false;
         }
@@ -241,8 +241,8 @@ private:
         sync();unsigned error=0;copy(&error,error_,4);
         if(error) throw Error(ErrorCode::driver,"V2 bucket/hash overflow; graph discarded");
     }
-    void launch(CUfunction fn,unsigned blocks,void** args,unsigned threads=256) {
-        checked(cuLaunchKernel(fn,blocks,1,1,threads,1,1,0,stream_,args,nullptr),"V2 launch");
+    void launch(CUfunction fn,unsigned blocks,void** args) {
+        checked(cuLaunchKernel(fn,blocks,1,1,256,1,1,0,stream_,args,nullptr),"V2 launch");
         if(++pending_==32) sync();
     }
     void record(CUresult r) noexcept {

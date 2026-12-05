@@ -46,68 +46,36 @@ __global__ void tst_v2_generate(unsigned long long k0,unsigned long long k1,
         }
     }
 }
-// Phase 2H.1: every planned capacity satisfies n <= 18*blockDim (local_bits <= 14
-// gives capacity_a <= 18432), so each thread caches its edges in registers between
-// classification and filtering. This removes the second full DRAM read of each
-// live edge per pass. A legacy two-read path remains for any capacity outside
-// that construction; classification, checked append and error handling are exact.
-__global__ void __launch_bounds__(1024) tst_v2_trim(const Edge* src,Edge* dst,const unsigned* src_counts,
+__global__ void tst_v2_trim(const Edge* src,Edge* dst,const unsigned* src_counts,
     unsigned* dst_counts,unsigned in_cap,unsigned out_cap,unsigned bits,unsigned side,
     unsigned first,unsigned* error,unsigned* removed) {
     // Up to 16384 exact node classifications: seen and degree>=2 bit planes.
-    constexpr unsigned REG_EDGES = 18;
     __shared__ unsigned state[1024];
-    __shared__ unsigned reduction[32];
+    __shared__ unsigned reduction[8];
     unsigned b=first+blockIdx.x,t=threadIdx.x,n=src_counts[b];
     if(n>in_cap) { if(!t) atomicExch(error,1u); return; }
     if(!n) return; // uniform before barriers
     unsigned words=(1u<<bits)/32,mask=(1u<<bits)-1;
-    for(unsigned j=t;j<2*words;j+=blockDim.x) state[j]=0;
+    for(unsigned j=t;j<2*words;j+=256) state[j]=0;
+    __syncthreads();
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
+        if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
+    }
     __syncthreads();
     unsigned dead=0;
-    if(n<=REG_EDGES*blockDim.x) {
-        uint2 cache[REG_EDGES];
-        #pragma unroll
-        for(unsigned j=0;j<REG_EDGES;++j) {
-            unsigned idx=t+j*blockDim.x;
-            if(idx<n) {
-                Edge e=src[static_cast<unsigned long long>(b)*in_cap+idx];
-                cache[j]={e.u,e.v};
-                unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
-                if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
-            }
-        }
-        __syncthreads();
-        #pragma unroll
-        for(unsigned j=0;j<REG_EDGES;++j) {
-            unsigned idx=t+j*blockDim.x;
-            if(idx<n) {
-                Edge e={cache[j].x,cache[j].y};
-                unsigned node=endpoint(e,side)&mask;
-                if((state[words+(node>>5)]>>(node&31))&1)
-                    v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
-                else ++dead;
-            }
-        }
-    } else {
-        for(unsigned j=t;j<n;j+=blockDim.x) {
-            Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
-            unsigned node=endpoint(e,side)&mask,bit=1u<<(node&31),word=node>>5;
-            if(atomicOr(state+word,bit)&bit) atomicOr(state+words+word,bit);
-        }
-        __syncthreads();
-        for(unsigned j=t;j<n;j+=blockDim.x) {
-            Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
-            unsigned node=endpoint(e,side)&mask;
-            if((state[words+(node>>5)]>>(node&31))&1)
-                v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
-            else ++dead;
-        }
+    for(unsigned j=t;j<n;j+=256) {
+        Edge e=src[static_cast<unsigned long long>(b)*in_cap+j];
+        unsigned node=endpoint(e,side)&mask;
+        if((state[words+(node>>5)]>>(node&31))&1)
+            v2_append(e,dst,dst_counts,out_cap,bits,side^1,error);
+        else ++dead;
     }
     for(unsigned d=16;d;d/=2) dead+=__shfl_down_sync(0xffffffffu,dead,d);
     if(!(t&31)) reduction[t/32]=dead;
     __syncthreads();
-    if(!t) {unsigned sum=0;for(unsigned j=0;j<blockDim.x/32;++j) sum+=reduction[j];atomicAdd(removed,sum);}
+    if(!t) {unsigned sum=0;for(unsigned j=0;j<8;++j) sum+=reduction[j];atomicAdd(removed,sum);}
 }
 // Phase 2G.2 tail variant: one warp per bucket, eight buckets per block. Same
 // exact two-plane classification and checked append as tst_v2_trim; used only
