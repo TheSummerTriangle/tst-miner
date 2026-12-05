@@ -1,0 +1,88 @@
+{
+  "schema": "tst-amd-adaptive-reduction-probes-v1",
+  "phase": "3F.1",
+  "base_commit": "cdcc2d3 (Phase 3E.4 checkpoint)",
+  "branch": "phase3f/opencl-adaptive-reduction",
+  "purpose": "Bounded standalone probes used to falsify weak graph-reduction hypotheses before proposing a solver change. No repository kernel, solver, capacity or default was modified.",
+  "hardware": {
+    "device": "Deneb dedicated AMD RX Vega 56/64 (gfx900, Vega 10 XL/XT)",
+    "pci_id": "1002:687f",
+    "pci_bus": "verified development BDF (redacted)",
+    "compute_units": 56,
+    "vram_bytes": 8589934592,
+    "host_cpu": "Intel Core i5-6400, 4 threads, 2.70 GHz base",
+    "host_ram_bytes": 8161562624,
+    "runtime": "Rusticl/radeonsi OpenCL 3.0, ACO, Linux 7.0.0-30-generic, driver 26.0.3-1ubuntu1"
+  },
+  "probe_sources": {
+    "cpu_2core_peel_sha256": "287c244a1e4e67eb517c06f939b070916b8b27359992a0ef0f09ee085fbf08cc",
+    "random_gather_sha256": "b2ef5b3d8e153403476e41c6d11f78c2379da30fdd88dcf7c607a4b277e52dce",
+    "committed_to_repository": false
+  },
+  "cpu_2core_peel": {
+    "method": "exact bipartite 2-core leaf peeling on synthetic mean-degree-1 graphs (E = 2^b edges, 2^b nodes per side); timing excludes edge generation and includes CSR construction separately; one process per size",
+    "measurements": [
+      {
+        "edge_bits": 22,
+        "edges": 4194304,
+        "trials": 2,
+        "generation_s": [0.016071, 0.015815],
+        "csr_build_s": [0.911144, 0.934563],
+        "peel_s": [1.028348, 1.031639],
+        "peel_edges_per_s": [4078709, 4065666],
+        "csr_build_edges_per_s": [4603515, 4487715],
+        "core_edges": [43815, 42958],
+        "core_fraction": [0.010446, 0.010241]
+      },
+      {
+        "edge_bits": 24,
+        "edges": 16777216,
+        "trials": 1,
+        "generation_s": [0.062679],
+        "csr_build_s": [4.474347],
+        "peel_s": [4.832554],
+        "peel_edges_per_s": [3471655],
+        "csr_build_edges_per_s": [3749675],
+        "core_edges": [380136],
+        "core_fraction": [0.022658]
+      },
+      {
+        "edge_bits": 25,
+        "edges": 33554432,
+        "trials": 1,
+        "generation_s": [0.129310],
+        "csr_build_s": [9.332489],
+        "peel_s": [10.205783],
+        "peel_edges_per_s": [3287817],
+        "csr_build_edges_per_s": [3595446],
+        "core_edges": [1108652],
+        "core_fraction": [0.033041]
+      }
+    ],
+    "interpretation": "Host 2-core peeling runs at 3.3-4.1M edges/s and CSR construction at 3.6-4.6M edges/s on the GPU host CPU. Transferring the measured 17.7M-edge pass-8 tail to the host would cost roughly 5-6 s of peel plus 4-5 s of CSR build, versus 0.161 s for the remaining GPU trim passes plus gathering. The 'stop early and finish on the CPU' hypothesis is falsified by roughly two orders of magnitude."
+  },
+  "random_gather_bandwidth": {
+    "method": "1 GiB ulong array; 67,108,864 independent 8-byte gathers per pass; median of five measured passes after one warm-up; effective bandwidth counts useful 8-byte loads only",
+    "sequential_read_median_s": 0.001849,
+    "sequential_read_effective_gbytes_per_s": 290.4,
+    "random_8b_gather_median_s": 0.024616,
+    "random_8b_gather_effective_gbytes_per_s": 21.8,
+    "interpretation": "Random 8-byte gather is ~13x slower than sequential read and ~2.5x slower than the bucket pass's effective throughput. A naïve CSR/worklist that turns trimming into pointer-chasing is therefore not automatically faster; a locality-preserving bucket-local active set is preferable."
+  },
+  "safety": {
+    "mode": "bounded offline probes on the dedicated development GPU and its host CPU",
+    "live_mining": false,
+    "hardware_control_change": false,
+    "frontier_inference_untouched": true,
+    "temperatures_c_before_after": [[19.0, 31.0], [19.0, 20.0]],
+    "thermal_stop": false
+  },
+  "decision": {
+    "status": "probes complete; no solver change",
+    "falsified": [
+      "host-CPU completion of early-trimmed survivors (3.3-4.1M edges/s, ~10x too slow)",
+      "naïve CSR/random-gather worklist as a bandwidth win (21.8 GB/s random gather)"
+    ],
+    "supports": "a bucket-local, persistent-grid active-tail reducer after a measured dense/sparse crossover, to be prototyped and gated in Phase 3F.2"
+  }
+}

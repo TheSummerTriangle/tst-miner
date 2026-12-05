@@ -37,3 +37,11 @@ retains the Phase 3E.4 generation decomposition. Atomic reservation is 3.03% of
 generation and 0.66% of a complete graph, so hierarchical staged generation and
 atomic-reservation optimisation are recorded as no-go. The probe did not modify
 the solver or kernels.
+
+[phase3f1-adaptive-reduction-probes.json](phase3f1-adaptive-reduction-probes.json)
+retains the Phase 3F.1 bounded probes: host-CPU 2-core peel at 3.3–4.1 M edges/s
+and random 8-byte gather at 21.8 GB/s (sequential 290.4 GB/s). These falsify
+host-CPU completion and a naïve random-gather worklist and motivate a
+bucket-local active-tail reducer. The proposal is in
+[AMD-ADAPTIVE-REDUCTION.md](../docs/AMD-ADAPTIVE-REDUCTION.md); the probes did
+not modify the solver or kernels.
