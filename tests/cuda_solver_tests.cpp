@@ -339,6 +339,7 @@ public:
         inner_->read(output); if(capture_) capture_->assign(output.begin(),output.end());
     }
     void on_solve_complete() override { inner_->on_solve_complete(); }
+    StagedResult validate_staged(const c29s::Keys& keys) override { return inner_->validate_staged(keys); }
 private:
     std::unique_ptr<Executor> inner_;
     std::stop_source& stop_;
