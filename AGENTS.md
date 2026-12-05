@@ -64,28 +64,30 @@
 
 ## Current checkpoint
 
-Phase 3D.4 complete on phase3d/opencl-deepseek-research from a1a9f3a.
+Phase 3D.5 complete on phase3d/opencl-generation-efficiency from ac03ade.
 Control remains --batched --early-trim --hash-batch --kernel-efficiency
 --pipeline --shard-indexing, with the accepted 1.00808 graphs/s baseline.
-A bounded experiment retained the leading 12,288 bucket-local nodes in a
-24 KiB LDS array during the fused trim classify pass, so the filter could
-reject dead edges without reloading the source record (--trim-node-cache,
-requiring --shard-indexing). Static gfx900 code kept trim at 74 VGPR, 100
-SGPR and zero scratch, with 29,696 bytes of LDS (two resident groups).
-Reduced native validation passed 128 assertions at bits 10/12/15 with
-identical survivor counts.
+Prior profiles put generation (0.280003 s device) ahead of deferred recovery
+(0.207315 s) and CPU cycle recovery (0.098556 s), making SipHash generation
+the largest non-trimming stage. A bounded experiment staged each chained
+64-hash block in 32,256 bytes of per-workgroup LDS with 64-thread groups,
+replacing the per-lane private 528-byte hash array (--hash-lds, requiring all
+accepted flags). Static gfx900 code removed scratch entirely: generation 73
+VGPR/100 SGPR/0 scratch and recovery 64 VGPR/100 SGPR/0 scratch, but the LDS
+footprint limited residency to two 64-thread groups per CU.
 
-The alternating AB BA AB screen at nonces 41 and 42 regressed complete-graph
-throughput by 1.88%, 4.42% and 2.22%. Mean trim time rose from 0.418347 s to
-0.470703 s (+12.5%) while recovery fell from 0.203122 s to 0.177695 s.
-Survivor counts matched control exactly (132,054 and 122,091) and every
-graph completed, so the added LDS traffic, not correctness, lost the screen.
-The prototype was removed.
+The AB screen pair at nonces 41 and 42 regressed complete-graph throughput
+from 0.983826 to 0.732349 graphs/s (-25.56%). Generation rose from 0.275 s
+to 0.370 s and recovery from 0.208 s to 0.474 s; trimming was unchanged.
+Survivor counts matched exactly (132,054 and 122,091) with valid nonce-41
+proofs and every graph complete, so occupancy and LDS latency, not
+correctness, lost the screen. The prototype was removed.
 
-Peak VRAM was 7,887,716,352 bytes; maximum labelled temperature 35 C and the
-independent fan held 2357-2374 rpm. The Frontier adapter was not used and no
-live mining, hardware tuning, main merge, NVIDIA or infrastructure change was
-made. Historical mainnet fixture gate remains OPEN.
+Reduced native validation passed 128 assertions at bits 10/12/15/16/17 with
+the prototype. Peak VRAM was 7,889,813,504 bytes; maximum labelled
+temperature 37 C and the independent fan held 2359-2375 rpm. Frontier was not
+used and no live mining, hardware tuning, main merge, NVIDIA or infrastructure
+change was made. Historical mainnet fixture gate remains OPEN.
 
-See benchmarks/phase3d4-opencl-trim-node-cache.json. Commit, push and stop.
+See benchmarks/phase3d5-opencl-hash-lds.json. Commit, push and stop.
 Further optimization or benchmarking requires a new assignment.
