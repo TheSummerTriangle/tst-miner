@@ -384,5 +384,10 @@ bool kernels_built() noexcept { return false; }
 std::unique_ptr<Executor> native_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>) {
     throw Error(ErrorCode::not_built, "CUDA kernels were not built");
 }
+// The v2 factory is declared in the header and referenced by the CLI regardless
+// of the build configuration; a disabled build must still link tst-cuda-solve.
+std::unique_ptr<Executor> v2_executor(const Workspace&, const MemoryPlan&, std::shared_ptr<CleanupStatus>) {
+    throw Error(ErrorCode::not_built, "CUDA kernels were not built");
+}
 #endif
 } // namespace tst::cuda
