@@ -81,16 +81,17 @@ def main():
     parser.add_argument('--shard-indexing', action='store_true', help='compare pipeline control with power-of-two shard addressing')
     parser.add_argument('--deferred-recovery', action='store_true', help='compare pipeline control with deferred proof-edge recovery')
     parser.add_argument('--compact-edges', action='store_true', help='compare deferred control with split-plane 48-bit bucket records')
+    parser.add_argument('--active-tail', action='store_true', help='compare deferred control with persistent tail reduction')
     parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
-    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing,args.deferred_recovery,args.compact_edges))>1:
+    if sum((args.early_trim,args.hash_batch,args.kernel_efficiency,args.pipeline,args.shard_indexing,args.deferred_recovery,args.compact_edges,args.active_tail))>1:
         parser.error('select one comparison')
     output = Path(args.output)
     if output.exists() and not args.resume:
         parser.error('output already exists; use --resume to preserve completed arms')
     receipt = dict(schema='tst-opencl-paired-benchmark-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
-                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, deferred_recovery_comparison=args.deferred_recovery, compact_edges_comparison=args.compact_edges, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
+                   early_trim_comparison=args.early_trim, hash_batch_comparison=args.hash_batch, kernel_efficiency_comparison=args.kernel_efficiency, pipeline_comparison=args.pipeline, shard_indexing_comparison=args.shard_indexing, deferred_recovery_comparison=args.deferred_recovery, compact_edges_comparison=args.compact_edges, active_tail_comparison=args.active_tail, sequence='AB BA AB', warmup_nonces=[40], measured_nonces=[41, 42], pairs=[])
     if args.hash_batch:
         receipt['control_flags']=['--batched','--early-trim']
         receipt['optimized_flags']=['--batched','--early-trim','--hash-batch']
@@ -106,12 +107,12 @@ def main():
     if args.deferred_recovery:
         receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline','--shard-indexing']
         receipt['optimized_flags']=receipt['control_flags']+['--deferred-recovery']
-    if args.compact_edges:
+    if args.compact_edges or args.active_tail:
         receipt['control_flags']=['--batched','--early-trim','--hash-batch','--kernel-efficiency','--pipeline','--shard-indexing','--deferred-recovery']
-        receipt['optimized_flags']=receipt['control_flags']+['--compact-edges']
+        receipt['optimized_flags']=receipt['control_flags']+(['--active-tail'] if args.active_tail else ['--compact-edges'])
     if args.resume:
         previous=json.loads(output.read_text())
-        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','deferred_recovery_comparison','compact_edges_comparison','sequence','warmup_nonces','measured_nonces')):
+        if any(previous.get(key,False)!=receipt[key] for key in ('binary_sha256','event_profiling','early_trim_comparison','hash_batch_comparison','kernel_efficiency_comparison','pipeline_comparison','shard_indexing_comparison','deferred_recovery_comparison','compact_edges_comparison','active_tail_comparison','sequence','warmup_nonces','measured_nonces')):
             parser.error('resume configuration/binary mismatch')
         receipt=previous
     for pair_index, order in enumerate((('control', 'batched'), ('batched', 'control'), ('control', 'batched')), 1):
@@ -130,10 +131,10 @@ def main():
                 print(f'pair={pair_index} mode={mode} resumed_completed_arm=True',flush=True)
                 continue
             require_fan=bool(args.early_trim or args.hash_batch or args.kernel_efficiency or args.pipeline
-                             or args.shard_indexing or args.deferred_recovery or args.compact_edges)
+                             or args.shard_indexing or args.deferred_recovery or args.compact_edges or args.active_tail)
             if require_fan:
                 arm_flags=['--batched']
-                if args.shard_indexing or args.deferred_recovery or args.compact_edges:
+                if args.shard_indexing or args.deferred_recovery or args.compact_edges or args.active_tail:
                     arm_flags=list(receipt['optimized_flags' if mode=='batched' else 'control_flags'])
                 else:
                     if args.hash_batch or args.kernel_efficiency or args.pipeline or mode=='batched':

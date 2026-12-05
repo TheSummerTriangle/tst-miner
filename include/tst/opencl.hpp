@@ -167,6 +167,7 @@ struct SolverOptions {
     std::uint32_t diagnostic_late_bucket_capacity = 0; // test-only paired overflow injection; no CLI
     bool kernel_efficiency = false; // Phase 3C.4, one bounded full-pass trim dispatch
     bool hash_batch = false; // Phase 3C.3, merge eight bounded generation/recovery chunks
+    bool active_tail = false; // Phase 3F.2, one persistent OpenCL 2.0 launch for passes 8..
     bool early_trim = false; // Phase 3C.2, odd strides for GCN5 scatter locality
     std::uint32_t diagnostic_bucket_capacity = 0; // fault injection only; zero retains planned capacities
     bool diagnostic_deferred_duplicate_target = false; // test-only incomplete target mapping; no CLI

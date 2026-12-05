@@ -18,7 +18,7 @@
 
 namespace {
 unsigned checks = 0;
-bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false,deferred_mode=false,compact_mode=false,probe_mode=false;
+bool batched_mode=false,profile_mode=false,early_mode=false,hash_batch_mode=false,efficiency_mode=false,pipeline_mode=false,indexing_mode=false,deferred_mode=false,compact_mode=false,probe_mode=false,active_tail_mode=false;
 void check(bool value, const char* message) {
     ++checks; if (!value) throw std::runtime_error(message);
 }
@@ -85,6 +85,13 @@ void host_only() {
     check(opencl::OpenClSolver(probe_flags).memory_required({29},full_limits)==
           opencl::OpenClSolver(full_flags).memory_required({29},full_limits),
           "bounded prototype must not change the planned payload");
+    auto active=full_flags;active.active_tail=true;
+    check(opencl::OpenClSolver(active).device_memory_required({29},full_limits)==
+          control_device+738u*4+8ULL*32768,"active tail scratch and list budget");
+    auto incompatible=active;incompatible.compact_edges=true;
+    invalid([&] { (void)opencl::OpenClSolver(incompatible).memory_required({29},{}); });
+    incompatible=active;incompatible.prototype_passes=8;
+    invalid([&] { (void)opencl::OpenClSolver(incompatible).memory_required({29},{}); });
     const auto small = gpu.memory_required({10}, {});
     const auto full = gpu.memory_required({29}, {});
     opencl::SolverOptions optimized;optimized.batched=true;optimized.profiling=true;optimized.early_trim=true;
@@ -369,6 +376,53 @@ void native_pipeline_limits(const std::string& pci) {
           "stability crossed on first snapshot of pair was mishandled");
 }
 
+void native_active_tail(const std::string& pci) {
+    using namespace tst;
+    const solver::Limits limits{64ULL*1024*1024,20'000'000,64};
+    opencl::SolverOptions options;
+    options.pci_bus_id=pci;options.active_tail=options.batched=options.profiling=true;
+    options.early_trim=options.hash_batch=options.kernel_efficiency=options.pipeline=options.shard_indexing=true;
+    options.trim_rounds=16;
+    std::vector<opencl::Survivor> observed;
+    opencl::ExecutionProfile profile;
+    std::stop_source stop;
+    bool cancel=false;
+    options.survivor_observer=[&](auto records){observed.assign(records.begin(),records.end());};
+    options.profile_observer=[&](const auto& result){profile=result;};
+    options.trim_dispatch_observer=[&](unsigned pass){if(cancel && pass==8) stop.request_stop();};
+    opencl::OpenClSolver gpu(options);
+    for(unsigned bits:{10u,12u,15u,16u,17u}) {
+        const auto job=solver::synthetic_job(0,3,{bits});
+        std::cout<<"active_tail_reduced bits="<<bits<<std::endl;
+        const auto result=bounded_solve(gpu,job,limits);
+        check(result.status==solver::Status::complete && observed==cpu_survivors(job,32),
+              "active tail reduced survivor multiset differs from CPU");
+        check(profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands==9,
+              "active tail did not replace late trim dispatches");
+        if(bits==10) check(result.statistics.trim_passes==29 && observed.size()==2,"active tail stability stop");
+    }
+    const auto job=solver::synthetic_job(0,3,{15});
+    auto short_work=limits;short_work.work_steps=(1u<<15)+9*2;
+    observed.clear();
+    const auto bounded=bounded_solve(gpu,job,short_work);
+    check(bounded.status==solver::Status::work_limit && bounded.statistics.trim_passes==9 &&
+          bounded.statistics.work_steps==short_work.work_steps && observed.empty(),"active tail work limit");
+    cancel=true;
+    const auto stopped=gpu.solve(job,limits,stop.get_token());
+    cancel=false;
+    check(stopped.status==solver::Status::cancelled && observed.empty(),"active tail cancellation published output");
+    const auto resumed=bounded_solve(gpu,job,limits);
+    check(resumed.status==solver::Status::complete && resumed.statistics.resources_reused &&
+          observed==cpu_survivors(job,32),"active tail cancelled workspace reuse");
+    options.diagnostic_late_bucket_capacity=1;
+    opencl::OpenClSolver overflow(options);
+    observed.clear();
+    bool rejected=false;
+    try {(void)bounded_solve(overflow,job,limits);}
+    catch(const opencl::Error& e) {rejected=e.code()==opencl::ErrorCode::overflow;}
+    check(rejected && observed.empty(),"active tail overflow published output");
+}
+
 void native_deferred(const std::string& pci) {
     using namespace tst;
     const solver::Limits limits{64ULL*1024*1024,20'000'000,64};
@@ -437,7 +491,7 @@ void native_deferred(const std::string& pci) {
 void native_deferred_full(const std::string& pci,const Fixture& positive) {
     using namespace tst;
     opencl::SolverOptions options;options.batched=options.early_trim=options.hash_batch=options.kernel_efficiency=options.pipeline=options.shard_indexing=true;
-    options.deferred_recovery=true;options.compact_edges=compact_mode;options.pci_bus_id=pci;
+    options.deferred_recovery=true;options.compact_edges=compact_mode;options.active_tail=active_tail_mode;options.pci_bus_id=pci;
     opencl::OpenClSolver gpu(options);
     const solver::Limits limits{8ULL*1024*1024*1024,1ULL<<40,64};
     const auto positive_job=solver::synthetic_job(0,41,{29});
@@ -634,7 +688,7 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
     }
     const bool batched=!compare.empty();
     {
-        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.profiling=true;
+        opencl::SolverOptions options;options.pci_bus_id=pci;options.batched=true;options.early_trim=early_mode || batched;options.hash_batch=hash_batch_mode;options.kernel_efficiency=efficiency_mode;options.pipeline=pipeline_mode;options.shard_indexing=indexing_mode;options.compact_edges=compact_mode;options.active_tail=active_tail_mode;options.profiling=true;
         opencl::ExecutionProfile profile;
         bool cancel_first_trim=false;unsigned cancel_target=0;
         std::stop_source trim_cancellation;
@@ -671,16 +725,16 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
         } else {
             reference_proofs={positive.proof};
             check(recovered==reference_proofs,"full proof set mismatch");
-            check(profile.kernel_dispatches==(efficiency_mode ? 261u : hash_batch_mode ? 645u : 1541u) && profile.finish_calls==0,"unexpected full dispatch/finish count");
-            check(profile.blocking_reads==(pipeline_mode ? 138u : efficiency_mode ? 262u : 646u),"unexpected completion checkpoint count");
+            check(profile.kernel_dispatches==(active_tail_mode ? 142u : efficiency_mode ? 261u : hash_batch_mode ? 645u : 1541u) && profile.finish_calls==0,"unexpected full dispatch/finish count");
+            check(profile.blocking_reads==(active_tail_mode ? 79u : pipeline_mode ? 138u : efficiency_mode ? 262u : 646u),"unexpected completion checkpoint count");
             check(profile.commands[static_cast<unsigned>(opencl::CommandKind::generation)].commands==(hash_batch_mode ? 64u : 512u) &&
                   profile.commands[static_cast<unsigned>(opencl::CommandKind::recovery)].commands==(hash_batch_mode ? 64u : 512u),
                   "unexpected hash dispatch count");
-            check(profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands==(efficiency_mode ? 128u : 512u),
+            check(profile.commands[static_cast<unsigned>(opencl::CommandKind::trimming)].commands==(active_tail_mode ? 9u : efficiency_mode ? 128u : 512u),
                   "unexpected trim dispatch count");
             check(profile.maximum_batch_wait_seconds<1.0,"full completed checkpoint exceeded one-second validation bound");
-            check(profile.status_copies==(pipeline_mode ? 248u : 0u) &&
-                  profile.pipeline_waits==(pipeline_mode ? 124u : 0u),"unexpected async checkpoint count");
+            check(profile.status_copies==(active_tail_mode ? 128u : pipeline_mode ? 248u : 0u) &&
+                  profile.pipeline_waits==(active_tail_mode ? 64u : pipeline_mode ? 124u : 0u),"unexpected async checkpoint count");
             check(profile.read_bytes==profile.status_read_bytes+12*132054ULL,"read byte accounting mismatch");
             double gaps=0;for(const auto& c:profile.commands) gaps+=c.idle_before_seconds;
             check(std::abs(gaps-profile.device_idle_gap_seconds)<1e-6,"command idle-gap attribution mismatch");
@@ -704,12 +758,12 @@ void compare_full(const std::string& pci,const Fixture& positive,const std::stri
             check(again.status==solver::Status::complete && again.statistics.resources_reused,"full cancelled workspace did not recover");
             check(proofs(again)==reference_proofs,"proof set contaminated by cancellation");
             if(pipeline_mode) {
-                cancel_target=9;trim_cancellation=std::stop_source{};cancel_first_trim=true;
+                cancel_target=active_tail_mode ? 8u : 9u;trim_cancellation=std::stop_source{};cancel_first_trim=true;
                 const auto late=gpu.solve(job,limits,trim_cancellation.get_token());
                 const auto late_returned=std::chrono::steady_clock::now();cancel_first_trim=false;
                 const auto late_latency=std::chrono::duration<double>(late_returned-trim_request).count();
                 check(late.status==solver::Status::cancelled && !late.statistics.graphs_completed &&
-                      profile.status_copies%2==0 && profile.finish_calls==1,"full paired cancellation/drain failed");
+                      profile.status_copies%2==0 && profile.finish_calls==(active_tail_mode ? 0u : 1u),"full paired cancellation/drain failed");
                 check(late_latency>=0 && late_latency<1,"paired cancellation exceeded validation bound");
                 std::cout<<"paired_trim_cancel_latency_seconds="<<late_latency<<'\n';
                 const auto resumed=bounded_solve(gpu,job,limits);
@@ -736,6 +790,7 @@ int main(int argc, char** argv) {
             else if(arg=="--shard-indexing" && !indexing_mode) indexing_mode=true;
             else if(arg=="--deferred-recovery" && !deferred_mode) deferred_mode=true;
             else if(arg=="--compact-edges" && !compact_mode) compact_mode=true;
+            else if(arg=="--active-tail" && !active_tail_mode) active_tail_mode=true;
             else if(arg=="--compact-probe" && !probe_mode) probe_mode=true;
             else if(arg=="--pipeline" && !pipeline_mode) pipeline_mode=true;
             else if(arg=="--kernel-efficiency" && !efficiency_mode) efficiency_mode=true;
@@ -745,13 +800,14 @@ int main(int argc, char** argv) {
             else if(arg=="--profile" && !profile_mode) profile_mode=true;
             else if (arg == "--native" && ++i < argc && pci.empty()) pci = argv[i];
             else if (arg == "--full" && !full) full = true;
-            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--compact-edges] [--compact-probe] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
+            else throw std::invalid_argument("usage: tst-opencl-solver-tests [--native PCI-BDF [--batched] [--early-trim] [--hash-batch] [--kernel-efficiency] [--pipeline] [--shard-indexing] [--deferred-recovery] [--compact-edges] [--active-tail] [--compact-probe] [--profile] [--full | --capture-survivors FILE | --compare-survivors FILE]]");
         }
         if(compare && (capture_file.empty()==compare_file.empty())) throw std::invalid_argument("select one survivor file mode");
         if ((full || compare || probe_mode) && pci.empty()) throw std::invalid_argument("native modes require --native PCI-BDF");
         host_only();
         const auto positive = fixture();
-        if(probe_mode) { native_compact_prototype(pci); }
+        if(active_tail_mode && !pci.empty() && !full && !compare) native_active_tail(pci);
+        else if(probe_mode) { native_compact_prototype(pci); }
         else if (!pci.empty() && !full && !compare) { native_reduced(pci); native_shards_and_cancellation(pci); native_pipeline_limits(pci); if(deferred_mode) native_deferred(pci); }
         if (!probe_mode && full) { if(deferred_mode) native_deferred_full(pci,positive); else native_full(pci, positive); }
         if(!probe_mode && compare) compare_full(pci,positive,capture_file,compare_file);

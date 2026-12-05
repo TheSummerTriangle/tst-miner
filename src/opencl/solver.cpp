@@ -36,6 +36,7 @@ public:
         if (steps > limits_.work_steps - result_.statistics.work_steps) throw Halt{solver::Status::work_limit};
         operation(); result_.statistics.work_steps += steps; check();
     }
+    std::uint64_t remaining() const { return limits_.work_steps-result_.statistics.work_steps; }
     void step() { perform(1, [] {}); }
 private:
     const solver::Limits& limits_;
@@ -43,6 +44,10 @@ private:
     solver::Result& result_;
 };
 
+// Device-side tail scratch, mirrored from kernels.cl.
+constexpr unsigned kTailRemoved=2u,kTailMaxPasses=120u;
+constexpr unsigned kTailWords=256u+2u*(1u+2u*kTailMaxPasses);
+constexpr unsigned kTailOverflow=1u,kTailTimeout=2u,kTailEntryTimeout=8u;
 struct Plan {
     unsigned edges, bits, buckets, shards, shard_buckets, capacity_a, capacity_b, capacity, slots;
     unsigned target_capacity, record_bytes;
@@ -61,6 +66,9 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
         throw std::invalid_argument("deferred recovery requires all accepted execution optimizations");
     if(options.compact_edges && (!options.shard_indexing || options.trim_split_diagnostic))
         throw std::invalid_argument("compact split-plane records require all accepted execution optimizations without the split diagnostic");
+    if(options.active_tail && (!options.batched || options.trim_rounds>64 ||
+       options.compact_edges || options.trim_split_diagnostic || options.prototype_passes))
+        throw std::invalid_argument("active tail requires batched execution, at most 64 rounds and no compact, split or prototype modes");
     if(options.prototype_passes && (!options.batched || options.trim_split_diagnostic ||
        options.prototype_passes>8))
         throw std::invalid_argument("bounded prototype requires batched execution, at most eight passes and no split diagnostic");
@@ -107,6 +115,8 @@ Plan plan(solver::Graph graph,const solver::Limits& limits,const SolverOptions& 
     // Endpoint ping-pong, counts, status, tail, index hash, ID-recovered records,
     // and the small deferred-recovery target-pair list.
     p.device_bytes=p.a_bytes+p.b_bytes+8ULL*p.buckets+8+20ULL*p.capacity+4ULL*p.slots+p.target_bytes;
+    // One persistent tail launch keeps its barrier scratch and two bucket lists.
+    if(options.active_tail) p.device_bytes+=sizeof(std::uint32_t)*kTailWords+8ULL*p.buckets;
     // Largest single shard allocation, checked against CL_DEVICE_MAX_MEM_ALLOC_SIZE.
     const auto compact_max=4ULL*p.shard_buckets*std::max(p.capacity_a,p.capacity_b);
     p.max_buffer_bytes=std::max<std::uint64_t>({p.compact ? compact_max : p.a_bytes/p.shards,
@@ -302,12 +312,13 @@ struct Resources {
     std::array<Buffer,4> a,b;
     std::array<Buffer,4> a_local,a_other,b_local,b_other;
     Buffer ca,cb,status,tail,table,records,targets;
+    Buffer tail_scratch,tail_lists;
     cl_command_queue queue=nullptr;
-    cl_program program=nullptr;
+    cl_program program=nullptr,tail_program=nullptr;
     cl_kernel generate=nullptr,trim=nullptr,gather=nullptr,hash=nullptr,recover=nullptr;
     cl_kernel compact_generate=nullptr,compact_trim=nullptr,compact_gather=nullptr;
-    cl_kernel classify=nullptr,filter=nullptr;
-    unsigned pending=0,pending_bucket_groups=0,cached_count=0;
+    cl_kernel classify=nullptr,filter=nullptr,tail_reduce_kernel=nullptr;
+    unsigned compute_units=0,pending=0,pending_bucket_groups=0,cached_count=0;
     bool queue_dirty=false;
     solver::Statistics* stats=nullptr;
     bool optimized=false,profiling=false;
@@ -358,16 +369,20 @@ struct Resources {
         reset_snapshots();
         for(unsigned i=0;i<event_count;++i) if(events[i].handle) record(clReleaseEvent(events[i].handle));
         event_count=0;
+        if(tail_reduce_kernel) record(clReleaseKernel(tail_reduce_kernel));
+        tail_reduce_kernel=nullptr;
         for(auto k:{generate,trim,gather,hash,recover,compact_generate,compact_trim,compact_gather,classify,filter})
             if(k) record(clReleaseKernel(k));
         generate=trim=gather=hash=recover=compact_generate=compact_trim=compact_gather=classify=filter=nullptr;
+        if(tail_program) record(clReleaseProgram(tail_program));
+        tail_program=nullptr;
         if(program) record(clReleaseProgram(program));
         program=nullptr;
         if(queue) record(clReleaseCommandQueue(queue));
         queue=nullptr;
         // Release buffers before context. Failures remain observable by caller.
         a={};b={};a_local={};a_other={};b_local={};b_other={};
-        ca={};cb={};status={};tail={};table={};records={};targets={};session.reset();
+        ca={};cb={};status={};tail={};table={};records={};targets={};tail_scratch={};tail_lists={};session.reset();
     }
     static cl_mem mem(const Buffer& b) {return reinterpret_cast<cl_mem>(b.address());}
     cl_mem plane(const std::array<Buffer,4>& buffers,unsigned i) {
@@ -383,6 +398,7 @@ struct Resources {
         if(opts.pci_bus_id.empty()) throw Error(ErrorCode::invalid_device,"native execution requires --pci-bus identity");
         auto found=std::find_if(devices.begin(),devices.end(),[&](const auto& d) {return d.pci_bus_id==opts.pci_bus_id;});
         if(found==devices.end()) throw Error(ErrorCode::invalid_device,"PCI identity absent from AMD OpenCL devices");
+        compute_units=static_cast<unsigned>(std::max(0,found->compute_units));
         if(found->name.find("Frontier")!=std::string::npos)
             throw Error(ErrorCode::invalid_device,"Frontier Edition execution is prohibited");
         if(found->max_work_group_size<256 || found->local_mem_bytes<5120)
@@ -421,6 +437,22 @@ struct Resources {
                                   &compact_generate,&compact_trim,&compact_gather,
                                   &classify,&filter};
             for(unsigned i=0;i<10;++i) {*kernels[i]=clCreateKernel(program,names[i],&rc);checked(rc,"OpenCL kernel");}
+            if(opts.active_tail) {
+                const char* tail_source=tst_opencl_source;
+                tail_program=clCreateProgramWithSource(context,1,&tail_source,nullptr,&rc);checked(rc,"OpenCL tail program");
+                std::string tail_options="-cl-std=CL2.0";
+#ifdef TST_OPENCL_COMPILER_INCLUDE_DIR
+                tail_options+=" -I\"" TST_OPENCL_COMPILER_INCLUDE_DIR "\"";
+#endif
+                if(opts.shard_indexing) tail_options+=" -DTST_SHARD_INDEXING=1";
+                rc=clBuildProgram(tail_program,1,&device,tail_options.c_str(),nullptr,nullptr);
+                if(rc!=CL_SUCCESS) {
+                    std::size_t bytes=0;clGetProgramBuildInfo(tail_program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&bytes);
+                    std::string log(bytes,'\0');clGetProgramBuildInfo(tail_program,device,CL_PROGRAM_BUILD_LOG,bytes,log.data(),nullptr);
+                    throw Error(ErrorCode::driver,"OpenCL 2.0 tail kernel build: "+log,rc);
+                }
+                tail_reduce_kernel=clCreateKernel(tail_program,"tail_reduce",&rc);checked(rc,"OpenCL tail kernel");
+            }
         }
         control.check();
         {Timer t{s.allocation_seconds};
@@ -439,6 +471,10 @@ struct Resources {
             status=session->allocate(8);tail=session->allocate(8ULL*p.capacity);
             table=session->allocate(4ULL*p.slots);records=session->allocate(12ULL*p.capacity);
             if(p.target_bytes) targets=session->allocate(p.target_bytes);
+            if(opts.active_tail) {
+                tail_scratch=session->allocate(sizeof(cl_uint)*kTailWords);
+                tail_lists=session->allocate(8ULL*p.buckets);
+            }
         }
         control.check();
     }
@@ -618,6 +654,59 @@ struct Resources {
             for(unsigned pass=0;pass<pass_limit;++pass) {
                 const auto pass_start=Clock::now();
                 const auto kernel_start=profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds;
+                if(opts.active_tail && pass==8) {
+                    // One persistent OpenCL 2.0 launch runs every remaining pass.
+                    // Passes 0..7 are the accepted control; device-wide barriers
+                    // replace the per-pass fills, dispatches and checkpoints.
+                    const unsigned late=opts.diagnostic_late_bucket_capacity;
+                    unsigned groups=p.buckets<32 ? 1u : std::min({448u,std::max(1u,8u*compute_units),p.buckets});
+                    const unsigned max_passes=static_cast<unsigned>(
+                        std::min<std::uint64_t>(pass_limit-pass,control.remaining()/p.buckets));
+                    unsigned words[kTailWords]{};unsigned flags=0,done=0;
+                    control.perform(p.buckets,[&]{
+                        fill(*out_counts,0);
+                        for(unsigned attempt=0;attempt<3;++attempt) {
+                            control.check();fill(tail_scratch,0);
+                            args(tail_reduce_kernel,
+                                 plane(*src,0),plane(*src,1),plane(*src,2),plane(*src,3),
+                                 plane(*dst,0),plane(*dst,1),plane(*dst,2),plane(*dst,3),
+                                 mem(*counts),mem(*out_counts),mem(tail_scratch),mem(tail_lists),
+                                 p.capacity_a,p.capacity_b,late,p.bits,pass,pass+max_passes,
+                                 p.shard_buckets,p.buckets,live,stable);
+                            launch(tail_reduce_kernel,256ULL*groups,CommandKind::trimming);
+                            if(opts.trim_dispatch_observer) opts.trim_dispatch_observer(pass);
+                            read(tail_scratch,words,(kTailRemoved+max_passes)*sizeof(words[0]),true);
+                            flags=words[0];done=words[1];
+                            if(flags!=kTailEntryTimeout || attempt==2 || groups==1) break;
+                            groups=std::max(1u,groups/2u);
+                        }
+                    });
+                    control.check();
+                    if(flags) {
+                        if(flags&kTailOverflow) throw Error(ErrorCode::overflow,"OpenCL bucket, survivor or hash overflow; graph discarded");
+                        if(flags&(kTailTimeout|kTailEntryTimeout)) throw Error(ErrorCode::driver,"OpenCL active tail device barrier timed out");
+                        throw Error(ErrorCode::driver,"OpenCL active tail population mismatch");
+                    }
+                    if(!done || done>max_passes) throw Error(ErrorCode::driver,"OpenCL invalid active tail pass count");
+                    for(unsigned i=0;i<done;++i) {
+                        const unsigned removed=words[kTailRemoved+i];
+                        if(removed>live) throw Error(ErrorCode::driver,"OpenCL active tail removed population mismatch");
+                        live-=removed;stable=removed ? 0 : stable+1;++s.trim_passes;
+                    }
+                    if(done>1) control.perform(std::uint64_t{done-1u}*p.buckets,[]{});
+                    if(live && stable<2 && pass+done<pass_limit) {
+                        if(done==max_passes) throw Halt{solver::Status::work_limit};
+                        throw Error(ErrorCode::driver,"OpenCL active tail stopped early");
+                    }
+                    if(profiling) profile.trim_passes.push_back({pass+done-1,live,
+                        std::chrono::duration<double>(Clock::now()-pass_start).count(),
+                        profile.commands[static_cast<unsigned>(CommandKind::trimming)].execution_seconds-kernel_start,done});
+                    if(late) out_cap=std::min(out_cap,late);
+                    if(done&1u) {
+                        std::swap(src,dst);std::swap(counts,out_counts);std::swap(in_cap,out_cap);side^=1u;
+                    }
+                    break;
+                }
                 const bool deferred=!opts.prototype_passes && opts.pipeline && pass>=8 && tail.size()>=16;
                 if(deferred && !snapshot_count) {pair_start=pass_start;pair_kernel_start=kernel_start;}
                 if(pass==8 && opts.diagnostic_late_bucket_capacity)

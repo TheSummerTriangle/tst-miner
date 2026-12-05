@@ -1,0 +1,813 @@
+{
+  "schema": "tst-opencl-active-tail-probes-v1",
+  "device": "Vega10 56 CU 8 GiB",
+  "backend": "Rusticl radeonsi",
+  "kernel_source_sha256": "aa071bb501163079d4e591e7b5957d5a4bbdf47e7fdadda94ab97ffed735f217",
+  "standalone": {
+    "seed": 0,
+    "nonce": 41,
+    "edge_bits": 29,
+    "first_pass": 8,
+    "pass_limit": 128,
+    "control_wall_seconds": 0.375938,
+    "control_kernel_seconds": 0.10986,
+    "sorted_endpoint_pair_sha256": "e7fe2e24287e4fdea7089e051370ca9ea4065df8bd0ab654e0dee9e0b4f25e83",
+    "arms": [
+      {
+        "work_groups": 168,
+        "wall_seconds": 0.10114,
+        "kernel_seconds": 0.09733,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      },
+      {
+        "work_groups": 224,
+        "wall_seconds": 0.08846,
+        "kernel_seconds": 0.085375,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      },
+      {
+        "work_groups": 280,
+        "wall_seconds": 0.082628,
+        "kernel_seconds": 0.079295,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      },
+      {
+        "work_groups": 336,
+        "wall_seconds": 0.078811,
+        "kernel_seconds": 0.076047,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      },
+      {
+        "work_groups": 392,
+        "wall_seconds": 0.077894,
+        "kernel_seconds": 0.074549,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      },
+      {
+        "work_groups": 448,
+        "wall_seconds": 0.077303,
+        "kernel_seconds": 0.074089,
+        "flags": 0,
+        "trim_passes": 120,
+        "survivors": 132054,
+        "per_pass_removed_counts_equal": true,
+        "final_active_buckets": 28523
+      }
+    ],
+    "telemetry": {
+      "exit_code": 0,
+      "stop_reason": null,
+      "wall_seconds": 6.09269581999979,
+      "peak_vram_bytes": 7890845696,
+      "max_labelled_temperatures_c": {
+        "edge": 38.0,
+        "junction": 45.0,
+        "mem": 42.0
+      },
+      "independent_fan_required": true,
+      "fan_rpm_range": [
+        2354,
+        2374
+      ],
+      "fan_pwm_range": [
+        102,
+        102
+      ],
+      "power_sensor_label": "PPT",
+      "max_temperature_c": 45.0,
+      "power_sensor": "GPU hwmon power1_input",
+      "mean_sampled_power_w": 106.06451612903226,
+      "sampled_energy_j": 651.7355016559668,
+      "activity_samples": [
+        {
+          "elapsed_seconds": 0.00021474400273291394,
+          "gpu_clock_mhz": 26.0,
+          "memory_clock_mhz": 167.0,
+          "gpu_busy_percent": 0.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 0.001544460996228736,
+          "gpu_clock_mhz": 26.0,
+          "memory_clock_mhz": 167.0,
+          "gpu_busy_percent": 0.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 0.20256090899783885,
+          "gpu_clock_mhz": 26.0,
+          "memory_clock_mhz": 167.0,
+          "gpu_busy_percent": 0.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 0.4039179070023238,
+          "gpu_clock_mhz": 233.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 83.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 0.607313927001087,
+          "gpu_clock_mhz": 682.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 97.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 0.8103856559973792,
+          "gpu_clock_mhz": 987.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 73.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 1.0133605469964095,
+          "gpu_clock_mhz": 1018.0,
+          "memory_clock_mhz": 700.0,
+          "gpu_busy_percent": 61.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 1.2165276800005813,
+          "gpu_clock_mhz": 815.0,
+          "memory_clock_mhz": 167.0,
+          "gpu_busy_percent": 77.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 1.4195233970021945,
+          "gpu_clock_mhz": 897.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 83.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 1.6231599469974753,
+          "gpu_clock_mhz": 1132.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 99.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 1.8264041790025658,
+          "gpu_clock_mhz": 1289.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 63.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 2.029970196002978,
+          "gpu_clock_mhz": 1098.0,
+          "memory_clock_mhz": 700.0,
+          "gpu_busy_percent": 67.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 2.2331716139960918,
+          "gpu_clock_mhz": 882.0,
+          "memory_clock_mhz": 700.0,
+          "gpu_busy_percent": 88.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 2.4366342930006795,
+          "gpu_clock_mhz": 1079.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 84.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 2.639788635999139,
+          "gpu_clock_mhz": 1253.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 99.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 2.8410171340001398,
+          "gpu_clock_mhz": 1370.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 90.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 3.0442102349989,
+          "gpu_clock_mhz": 1270.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 85.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 3.247657221996633,
+          "gpu_clock_mhz": 1378.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 99.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 3.4509894189977786,
+          "gpu_clock_mhz": 1453.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 89.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 3.654198800002632,
+          "gpu_clock_mhz": 1437.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 83.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 3.857673469996371,
+          "gpu_clock_mhz": 1491.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 99.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 4.060825740998553,
+          "gpu_clock_mhz": 1528.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 69.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 4.263836936996086,
+          "gpu_clock_mhz": 1478.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 85.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 4.467041646996222,
+          "gpu_clock_mhz": 1516.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 99.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 4.670240842002386,
+          "gpu_clock_mhz": 1544.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 78.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 4.873533138998027,
+          "gpu_clock_mhz": 1509.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 85.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 5.0768110229982994,
+          "gpu_clock_mhz": 1536.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 98.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 5.2802168109992635,
+          "gpu_clock_mhz": 1557.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 89.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 5.483564971000305,
+          "gpu_clock_mhz": 1498.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 86.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 5.686836626002332,
+          "gpu_clock_mhz": 1528.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 95.0,
+          "memory_busy_percent": null
+        },
+        {
+          "elapsed_seconds": 5.890326353997807,
+          "gpu_clock_mhz": 1551.0,
+          "memory_clock_mhz": 800.0,
+          "gpu_busy_percent": 94.0,
+          "memory_busy_percent": null
+        }
+      ],
+      "activity_units": "clocks MHz; busy percent; elapsed seconds from initial sample",
+      "samples": 31,
+      "interval_seconds": 0.2
+    }
+  },
+  "native_validation": {
+    "reduced_edge_bits": [
+      10,
+      12,
+      15,
+      16,
+      17
+    ],
+    "reduced_assertions": 62,
+    "full_eager_comparison_assertions": 74,
+    "full_deferred_assertions": 56,
+    "full_survivors": 132054,
+    "exact_control_record_sha256": "67acc1002a7db94fa08f398205abe39bd027e8db0920157b8f6aafd1430f3177",
+    "tail_cancel_seconds": 0.076866,
+    "official_swap_proof_valid": true,
+    "telemetry_runs": [
+      {
+        "exit_code": 0,
+        "stop_reason": null,
+        "wall_seconds": 1.4084869229991455,
+        "peak_vram_bytes": 112967680,
+        "max_labelled_temperatures_c": {
+          "edge": 17.0,
+          "junction": 17.0,
+          "mem": 19.0
+        },
+        "independent_fan_required": true,
+        "fan_rpm_range": [
+          2369,
+          2372
+        ],
+        "fan_pwm_range": [
+          102,
+          102
+        ],
+        "power_sensor_label": "PPT",
+        "max_temperature_c": 19.0,
+        "power_sensor": "GPU hwmon power1_input",
+        "mean_sampled_power_w": 3.125,
+        "sampled_energy_j": 3.7248530160140945,
+        "activity_samples": [
+          {
+            "elapsed_seconds": 0.00021522000315599144,
+            "gpu_clock_mhz": 26.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.0015537970029981807,
+            "gpu_clock_mhz": 26.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.20266385800641729,
+            "gpu_clock_mhz": 26.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.40399232000345364,
+            "gpu_clock_mhz": 26.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.6050504840022768,
+            "gpu_clock_mhz": 39.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 3.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.8062119700043695,
+            "gpu_clock_mhz": 43.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.007366843005002,
+            "gpu_clock_mhz": 45.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.2083574290008983,
+            "gpu_clock_mhz": 69.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 55.0,
+            "memory_busy_percent": null
+          }
+        ],
+        "activity_units": "clocks MHz; busy percent; elapsed seconds from initial sample",
+        "samples": 8,
+        "interval_seconds": 0.2
+      },
+      {
+        "exit_code": 0,
+        "stop_reason": null,
+        "wall_seconds": 5.476039109998965,
+        "peak_vram_bytes": 7896092672,
+        "max_labelled_temperatures_c": {
+          "edge": 26.0,
+          "junction": 33.0,
+          "mem": 29.0
+        },
+        "independent_fan_required": true,
+        "fan_rpm_range": [
+          2349,
+          2369
+        ],
+        "fan_pwm_range": [
+          102,
+          102
+        ],
+        "power_sensor_label": "PPT",
+        "max_temperature_c": 33.0,
+        "power_sensor": "GPU hwmon power1_input",
+        "mean_sampled_power_w": 74.21428571428571,
+        "sampled_energy_j": 420.4577302023026,
+        "activity_samples": [
+          {
+            "elapsed_seconds": 0.0002150290019926615,
+            "gpu_clock_mhz": 55.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.0015059729994391091,
+            "gpu_clock_mhz": 55.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.20245787000021664,
+            "gpu_clock_mhz": 45.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.40354656999988947,
+            "gpu_clock_mhz": 261.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 72.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.6066948509978829,
+            "gpu_clock_mhz": 603.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 69.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.8098990310027148,
+            "gpu_clock_mhz": 903.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 94.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.0130077989961137,
+            "gpu_clock_mhz": 1135.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 68.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.2161003520013765,
+            "gpu_clock_mhz": 1177.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 74.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.4174359750031726,
+            "gpu_clock_mhz": 940.0,
+            "memory_clock_mhz": 700.0,
+            "gpu_busy_percent": 81.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.6185039789997973,
+            "gpu_clock_mhz": 1048.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 71.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.8215501219965518,
+            "gpu_clock_mhz": 1177.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 99.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.024593244997959,
+            "gpu_clock_mhz": 1313.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 68.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.2278285790016525,
+            "gpu_clock_mhz": 1385.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 98.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.431073653999192,
+            "gpu_clock_mhz": 1459.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 82.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.634039759002917,
+            "gpu_clock_mhz": 1470.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 65.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.837134702996991,
+            "gpu_clock_mhz": 1328.0,
+            "memory_clock_mhz": 700.0,
+            "gpu_busy_percent": 74.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.040056188001472,
+            "gpu_clock_mhz": 1067.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 77.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.2431254559996887,
+            "gpu_clock_mhz": 1155.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 71.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.446112855002866,
+            "gpu_clock_mhz": 1286.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 87.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.649331123000593,
+            "gpu_clock_mhz": 1394.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 99.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.852665739999793,
+            "gpu_clock_mhz": 1439.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 63.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 4.055895315002999,
+            "gpu_clock_mhz": 1456.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 99.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 4.259077194001293,
+            "gpu_clock_mhz": 1507.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 58.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 4.462116973998491,
+            "gpu_clock_mhz": 1479.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 66.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 4.66525597099826,
+            "gpu_clock_mhz": 1273.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 3.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 4.867596522002714,
+            "gpu_clock_mhz": 857.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 5.070678917996702,
+            "gpu_clock_mhz": 579.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 5.273815713997465,
+            "gpu_clock_mhz": 394.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          }
+        ],
+        "activity_units": "clocks MHz; busy percent; elapsed seconds from initial sample",
+        "samples": 28,
+        "interval_seconds": 0.2
+      },
+      {
+        "exit_code": 0,
+        "stop_reason": null,
+        "wall_seconds": 3.238300426994101,
+        "peak_vram_bytes": 7898189824,
+        "max_labelled_temperatures_c": {
+          "edge": 28.0,
+          "junction": 36.0,
+          "mem": 31.0
+        },
+        "independent_fan_required": true,
+        "fan_rpm_range": [
+          2355,
+          2369
+        ],
+        "fan_pwm_range": [
+          102,
+          102
+        ],
+        "power_sensor_label": "PPT",
+        "max_temperature_c": 36.0,
+        "power_sensor": "GPU hwmon power1_input",
+        "mean_sampled_power_w": 78.29411764705883,
+        "sampled_energy_j": 267.9783359508983,
+        "activity_samples": [
+          {
+            "elapsed_seconds": 0.00021233299776213244,
+            "gpu_clock_mhz": 241.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.0015700180010753684,
+            "gpu_clock_mhz": 240.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.20255885700316867,
+            "gpu_clock_mhz": 169.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.4036183220014209,
+            "gpu_clock_mhz": 358.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 77.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.6069483140017837,
+            "gpu_clock_mhz": 768.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 99.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 0.8101037750020623,
+            "gpu_clock_mhz": 1046.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 87.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.0130186020032852,
+            "gpu_clock_mhz": 961.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 55.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.21418063800229,
+            "gpu_clock_mhz": 1116.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 84.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.417572760998155,
+            "gpu_clock_mhz": 1275.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 95.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.6209908399978303,
+            "gpu_clock_mhz": 1384.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 96.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 1.8249719239975093,
+            "gpu_clock_mhz": 1257.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 89.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.0263686960024643,
+            "gpu_clock_mhz": 1331.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 84.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.227893262002908,
+            "gpu_clock_mhz": 1420.0,
+            "memory_clock_mhz": 800.0,
+            "gpu_busy_percent": 99.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.4308479039973463,
+            "gpu_clock_mhz": 1428.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 11.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.6318938710028306,
+            "gpu_clock_mhz": 963.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 2.8329334649970406,
+            "gpu_clock_mhz": 653.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          },
+          {
+            "elapsed_seconds": 3.036095048999414,
+            "gpu_clock_mhz": 443.0,
+            "memory_clock_mhz": 167.0,
+            "gpu_busy_percent": 0.0,
+            "memory_busy_percent": null
+          }
+        ],
+        "activity_units": "clocks MHz; busy percent; elapsed seconds from initial sample",
+        "samples": 17,
+        "interval_seconds": 0.2
+      }
+    ]
+  },
+  "prequalification_incident": {
+    "utc": "2026-12-05T17:09:01Z",
+    "fault": "compute-ring timeout in first standalone tail",
+    "gpu_ring_reset_succeeded": true,
+    "inference_service_stopped_by_safety_monitor": true,
+    "inference_service_exit_code": 76,
+    "inference_service_restarted": false
+  },
+  "historical_mainnet_fixture_gate": "OPEN"
+}

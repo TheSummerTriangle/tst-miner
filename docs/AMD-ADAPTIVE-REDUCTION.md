@@ -105,7 +105,7 @@ bucket's edges stay contiguous, accesses remain bucket-local; the probe says a
 random CSR would not.
 
 - Targets the 0.161 s overhead-bound tail and the 0.7 ms/pass fixed cost.
-- Projected: 0.10–0.12 s (~12–15% of a complete graph) if 60–75% of the tail is
+- Projected time saved per complete graph: 0.10–0.12 s (~12–15% of a complete graph) if 60–75% of the tail is
   recovered, before spending on the gather/compaction.
 - Crossover table: after pass 4 the tail is 45 M (343 MiB) and 0.191 s remain;
   after pass 8, 17.7 M (132 MiB) and 0.161 s; after pass 16, 5.8 M (43 MiB) and

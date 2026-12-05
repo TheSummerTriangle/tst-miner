@@ -81,10 +81,12 @@ def run_chunk(args, mode, nonce_start, graphs):
     seconds = min(120, max(45, graphs * 3 + 20))
     timeout_ms = min(300000, max(45000, graphs * 3000 + 15000))
     flags = list(ACCEPTED)
-    if mode == 'deferred' or args.compact_edges:
+    if mode == 'deferred' or (args.compact_edges or args.active_tail):
         flags.append('--deferred-recovery')
     if mode == 'deferred' and args.compact_edges:
         flags.append('--compact-edges')
+    if mode == 'deferred' and args.active_tail:
+        flags.append('--active-tail')
     command = [sys.executable, args.supervisor, '--pci-bus', args.pci_bus,
                '--seconds', str(seconds), '--require-fan', '--',
                args.solver, '--run', '--pci-bus', args.pci_bus, '--edge-bits', '29',
@@ -147,7 +149,9 @@ def main():
     parser.add_argument('--graphs', type=int, default=96)
     parser.add_argument('--chunk-graphs', type=int, default=24)
     parser.add_argument('--modes', choices=('control', 'deferred', 'both'), default='both')
-    parser.add_argument('--compact-edges', action='store_true', help='add split-plane 48-bit records to the optimized arm')
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--active-tail', action='store_true', help='add persistent tail reduction to the optimized arm')
+    comparison.add_argument('--compact-edges', action='store_true', help='add split-plane 48-bit records to the optimized arm')
     args = parser.parse_args()
     if not 1 <= args.graphs <= 128 or not 1 <= args.chunk_graphs <= args.graphs:
         parser.error('invalid graph count')
@@ -157,10 +161,10 @@ def main():
     receipt = dict(schema='tst-opencl-deferred-population-v1', event_profiling=False,
                    binary_sha256=hashlib.sha256(Path(args.solver).read_bytes()).hexdigest(),
                    nonce_start=args.nonce_start, graphs=args.graphs, chunk_graphs=args.chunk_graphs,
-                   compact_edges_comparison=args.compact_edges,
-                   control_flags=ACCEPTED + (['--deferred-recovery'] if args.compact_edges else []),
+                   compact_edges_comparison=args.compact_edges, active_tail_comparison=args.active_tail,
+                   control_flags=ACCEPTED + (['--deferred-recovery'] if args.compact_edges or args.active_tail else []),
                    optimized_flags=ACCEPTED + ['--deferred-recovery'] +
-                       (['--compact-edges'] if args.compact_edges else []),
+                       (['--compact-edges'] if args.compact_edges else ['--active-tail'] if args.active_tail else []),
                    arms=[])
     chunks = [(args.nonce_start + offset, min(args.chunk_graphs, args.graphs - offset))
               for offset in range(0, args.graphs, args.chunk_graphs)]

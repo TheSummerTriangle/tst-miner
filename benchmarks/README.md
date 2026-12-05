@@ -45,3 +45,10 @@ host-CPU completion and a naïve random-gather worklist and motivate a
 bucket-local active-tail reducer. The proposal is in
 [AMD-ADAPTIVE-REDUCTION.md](../docs/AMD-ADAPTIVE-REDUCTION.md); the probes did
 not modify the solver or kernels.
+
+[Phase 3F.2 probes](phase3f2-opencl-active-tail-probes.json),
+[paired throughput](phase3f2-opencl-active-tail-paired.json) and
+[32-nonce population](phase3f2-opencl-active-tail-population-40-71.json)
+record the persistent active tail on the deferred control configuration.
+Median complete-graph throughput improved 17.12% with equal survivor and
+solution counts across the population. See [AMD-ACTIVE-TAIL.md](../docs/AMD-ACTIVE-TAIL.md).
