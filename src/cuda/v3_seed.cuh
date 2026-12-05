@@ -123,29 +123,38 @@ __global__ void tst_v3_seed_a(unsigned long long k0, unsigned long long k1,
 }
 
 // Stage 2: refine one coarse group into the exact fine buckets of the V2
-// layout. One block per group; destinations are the fine buckets covered by
-// the group's row, staged through shared magazines with grouped reservations.
+// layout. A group's slab is split across `splits` blocks (contiguous spans) so
+// full-size groups keep high occupancy; destinations are the fine buckets
+// covered by the group's row, staged through shared magazines with grouped
+// reservations.
 __global__ void tst_v3_seed_b(const Edge* coarse, const unsigned* coarse_counts,
     unsigned coarse_cap, Edge* fine, unsigned* fine_counts, unsigned fine_cap,
-    unsigned fine_bits, unsigned row_shift, unsigned rows, unsigned cols, unsigned* error) {
+    unsigned fine_bits, unsigned row_shift, unsigned rows, unsigned cols,
+    unsigned splits, unsigned* error) {
     __shared__ Edge mags[V3_DESTS_MAX][V3_MAG_B];
     __shared__ unsigned magc[V3_DESTS_MAX];
     const unsigned t = threadIdx.x, lane = t & 31u, warp = t >> 5u;
     const unsigned nwarps = blockDim.x >> 5u;
-    const unsigned group = blockIdx.x;
+    const unsigned group = blockIdx.x / splits;
     const unsigned row = group / cols;
     const unsigned n = coarse_counts[group];
     if (n > coarse_cap) { if (!t) atomicExch(error, 1u); return; }
     if (!n) return; // uniform before barriers
+    // Contiguous span of this group's slab; splits beyond the population idle.
+    const unsigned split = blockIdx.x % splits;
+    const unsigned span = (n + splits - 1u) / splits;
+    const unsigned lo = span * split < n ? span * split : n;
+    const unsigned hi = lo + span < n ? lo + span : n;
+    if (lo >= hi) return; // uniform before barriers
     const unsigned base = (row << row_shift) >> fine_bits;
     const unsigned dests = ((((row + 1u) << row_shift) - 1u) >> fine_bits) - base + 1u;
     for (unsigned m = t; m < dests; m += blockDim.x) magc[m] = 0;
     __syncthreads();
-    const unsigned rounds = (n + blockDim.x - 1u) / blockDim.x;
+    const unsigned rounds = (hi - lo + blockDim.x - 1u) / blockDim.x;
     for (unsigned r = 0; r < rounds; ++r) {
         unsigned m = 0, slot = 0xffffffffu;
-        const unsigned j = r * blockDim.x + t;
-        if (j < n) {
+        const unsigned j = lo + r * blockDim.x + t;
+        if (j < hi) {
             const Edge e = coarse[static_cast<unsigned long long>(group) * coarse_cap + j];
             m = (e.u >> fine_bits) - base;
             if (m >= dests) atomicExch(error, 1u);
