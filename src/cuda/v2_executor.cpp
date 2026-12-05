@@ -76,12 +76,7 @@ public:
         deferred_trim_=true; // at least one non-empty range accumulated
     }
     void reset_counter() override {
-        // Phase 2G.4: the preceding counter() synchronized the stream and
-        // validated the sticky error word, and no V2 chunk call queues work in
-        // between, so the per-pass synchronize+status copy here is redundant
-        // and dropped. A generation or queued-kernel error stays fail-closed:
-        // it is still read by the same pass's counter() check_status.
-        filtering_=recovering_=short_recovery_=deferred_trim_=false;
+        check_status();filtering_=recovering_=short_recovery_=deferred_trim_=false;
         checked(cuMemsetD32Async(w_.counter,0,1,stream_),"V2 reset counter");
     }
     unsigned counter() override {
