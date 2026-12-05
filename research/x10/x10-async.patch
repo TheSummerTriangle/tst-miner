@@ -1,0 +1,235 @@
+diff --git a/mean_c29.cu b/mean_c29.cu
+--- a/mean_c29.cu
++++ b/mean_c29.cu
+@@ -34,6 +34,7 @@
+ #endif
+
+ const u32 MAXEDGES = NEDGES >> IDXSHIFT;
++#include "x10_cycle_search.hpp"
+
+ #ifndef XBITS
+ #ifndef XBITS
+@@ -200,15 +201,6 @@
+ __constant__ uint2 recoveredges[PROOFSIZE];
+ // X10 runs a single slot, so one sticky error word covers all trim launches.
+ __device__ unsigned x10_trim_fault;
+-
+-enum X10Fault : unsigned {
+-  X10_SEEDA_SHARED = 1u, X10_SEEDA_BUCKET = 2u,
+-  X10_SEEDB_SHARED = 4u, X10_SEEDB_BUCKET = 8u,
+-  X10_ROUND_BUCKET = 16u, X10_TAIL_CAPACITY = 32u,
+-  X10_COMPRESSOR = 64u, X10_CANDIDATE_LIMIT = 128u, X10_SEARCH_LIMIT = 256u,
+-  X10_RECOVERY_MISSING = 512u, X10_RECOVERY_AMBIGUOUS = 1024u,
+-  X10_INVALID_PROOF = 2048u, X10_INVALID_TAIL = 4096u, X10_EMPTY_TAIL = 8192u
+-};
+
+ __device__ void x10_flag_trim_fault(X10Fault fault) {
+   atomicOr(&x10_trim_fault, fault);
+@@ -1473,13 +1465,41 @@
+   cudaError_t cuda_error = cudaSuccess;
+ };
+
++// Each buffer owns its D2H destination independently and can be read after
++// trim_copy_to_checked returns, while the next graph uses another buffer.
++struct X10HostSurvivors {
++  uint2 *data = nullptr;
++  bool pinned = false;
++
++  X10HostSurvivors() {
++#if PINNED_EDGE_HOST
++    if (cudaMallocHost((void **)&data, sizeof(uint2) * (size_t)MAXEDGES) == cudaSuccess) {
++      pinned = true;
++      return;
++    }
++    // A handled pin failure must not poison the next CUDA error check.
++    cudaGetLastError();
++#endif
++    data = new uint2[MAXEDGES];
++  }
++
++  X10HostSurvivors(const X10HostSurvivors &) = delete;
++  X10HostSurvivors &operator=(const X10HostSurvivors &) = delete;
++
++  ~X10HostSurvivors() {
++    if (pinned)
++      cudaFreeHost(data);
++    else
++      delete[] data;
++  }
++};
++
+ struct solver_ctx {
+   edgetrimmer trimmer;
+   bool mutatenonce;
+-  uint2 *edges;
+-  bool pinned_edges;
++  X10HostSurvivors host_survivors;
++  uint2 *const edges = host_survivors.data;
+   graph<word_t> cg;
+-  uint2 soledges[PROOFSIZE];
+   std::vector<u32> sols; // concatenation of all proof's indices
+   // Wall time (steady clock) of the last findcycles_with_keys host search:
+   // graph reset, edge inserts and cycle finding, not the GPU recovery of
+@@ -1491,20 +1511,6 @@
+ #endif
+
+   solver_ctx(const trimparams tp, bool mutate_nonce) : trimmer(tp), cg(MAXEDGES, MAXEDGES, MAXSOLS, IDXSHIFT) {
+-    pinned_edges = false;
+-#if PINNED_EDGE_HOST
+-    cudaError_t pin_rc = cudaMallocHost((void **)&edges, sizeof(uint2) * (size_t)MAXEDGES);
+-    if (pin_rc == cudaSuccess) {
+-      pinned_edges = true;
+-    } else {
+-      // Pageable memory is an intentional fallback, so do not let the handled
+-      // allocation error poison the first per-trim CUDA health check.
+-      cudaGetLastError();
+-      edges = new uint2[MAXEDGES];
+-    }
+-#else
+-    edges = new uint2[MAXEDGES];
+-#endif
+ #if RECOVERY_SMALL_OUTPUT
+     recoverIndexes = nullptr;
+     checkCudaErrors_V(cudaMalloc((void **)&recoverIndexes, 2 * PROOFSIZE * sizeof(u32)));
+@@ -1522,43 +1528,24 @@
+ #if RECOVERY_SMALL_OUTPUT
+     cudaFree(recoverIndexes);
+ #endif
+-    if (pinned_edges)
+-      cudaFreeHost(edges);
+-    else
+-      delete[] edges;
+   }
+
+   int findcycles_with_keys(uint2 *edges, u32 nedges, const siphash_keys &keys, std::vector<u32> &outSols) {
+     const auto search_start = std::chrono::steady_clock::now();
+-    x10_search_fault = 0;
+-    cg.reset();
+-    const auto prior_overflows = cg.compressu->overflows + cg.compressv->overflows;
+-    for (u32 i = 0; i < nedges; i++) {
+-      if (edges[i].x > EDGEMASK || edges[i].y > EDGEMASK) {
+-        x10_search_fault = X10_INVALID_TAIL;
+-        break;
+-      }
+-      cg.add_compress_edge(edges[i].x, edges[i].y);
+-      if (cg.search_limited || cg.nsols == MAXSOLS)
+-        break;
+-    }
+-    if (cg.compressu->overflows + cg.compressv->overflows != prior_overflows)
+-      x10_search_fault |= X10_COMPRESSOR;
+-    if (cg.search_limited)
+-      x10_search_fault |= X10_SEARCH_LIMIT;
+-    if (cg.nsols == MAXSOLS)
+-      x10_search_fault |= X10_CANDIDATE_LIMIT;
++    const auto candidates = x10_find_cycle_candidates(cg, edges, nedges, [] { return false; });
+     last_host_search_sec = std::chrono::duration<double>(
+         std::chrono::steady_clock::now() - search_start).count();
++    x10_search_fault = candidates.fault;
+     if (x10_search_fault)
+       return cudaSuccess;
+-    for (u32 s = 0 ;s < cg.nsols; s++) {
+-      // print_log("Solution");
+-      for (u32 j = 0; j < PROOFSIZE; j++) {
+-        soledges[j] = edges[cg.sols[s][j]];
+-        // print_log(" (%x, %x)", soledges[j].x, soledges[j].y);
+-      }
+-      // print_log("\n");
++    return x10_recover_candidates(candidates, keys, outSols, x10_search_fault);
++  }
++
++  // GPU owner only. Neither the previous trim output nor its mutable keys are needed.
++  int x10_recover_candidates(const X10CycleCandidates &candidates, const siphash_keys &keys,
++                             std::vector<u32> &outSols, unsigned &fault) {
++    for (u32 s = 0; s < candidates.count; ++s) {
++      const auto &soledges = candidates.edges[s];
+       // Recovery fills this slot. On failure it is removed again, so a caller
+       // never sees a half-written proof of zeros that would then be reported as
+       // a verification failure.
+@@ -1567,10 +1554,10 @@
+ #if TRIM_CUDA_GRAPH
+       // Ordered on the trimmer's stream: a pageable host-to-device copy may
+       // still be in flight when the blocking call returns.
+-      cudaError_t rc = cudaMemcpyToSymbolAsync(recoveredges, soledges, sizeof(soledges), 0,
++      cudaError_t rc = cudaMemcpyToSymbolAsync(recoveredges, soledges.data(), PROOFSIZE * sizeof(uint2), 0,
+                                                cudaMemcpyHostToDevice, trimmer.stream);
+ #else
+-      cudaError_t rc = cudaMemcpyToSymbol(recoveredges, soledges, sizeof(soledges));
++      cudaError_t rc = cudaMemcpyToSymbol(recoveredges, soledges.data(), PROOFSIZE * sizeof(uint2));
+ #endif
+ #if RECOVERY_SMALL_OUTPUT
+       if (rc == cudaSuccess)
+@@ -1607,11 +1594,11 @@
+       }
+       for (u32 j = 0; j < PROOFSIZE; ++j) {
+         if (!recovered[PROOFSIZE + j] || recovered[j] >= NEDGES)
+-          x10_search_fault |= X10_RECOVERY_MISSING;
++          fault |= X10_RECOVERY_MISSING;
+         if (recovered[PROOFSIZE + j] > 1)
+-          x10_search_fault |= X10_RECOVERY_AMBIGUOUS;
++          fault |= X10_RECOVERY_AMBIGUOUS;
+       }
+-      if (x10_search_fault) {
++      if (fault) {
+         outSols.clear();
+         return cudaSuccess;
+       }
+diff --git a/x10_cycle_search.hpp b/x10_cycle_search.hpp
+new file mode 100644
+--- /dev/null
++++ b/x10_cycle_search.hpp
+@@ -0,0 +1,55 @@
++// Derived from Cuckaroo Cycle.
++// Copyright (c) 2018-2020 Jiri Vadura (photon) and John Tromp
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <array>
++
++enum X10Fault : unsigned {
++  X10_SEEDA_SHARED = 1u, X10_SEEDA_BUCKET = 2u,
++  X10_SEEDB_SHARED = 4u, X10_SEEDB_BUCKET = 8u,
++  X10_ROUND_BUCKET = 16u, X10_TAIL_CAPACITY = 32u,
++  X10_COMPRESSOR = 64u, X10_CANDIDATE_LIMIT = 128u, X10_SEARCH_LIMIT = 256u,
++  X10_RECOVERY_MISSING = 512u, X10_RECOVERY_AMBIGUOUS = 1024u,
++  X10_INVALID_PROOF = 2048u, X10_INVALID_TAIL = 4096u, X10_EMPTY_TAIL = 8192u
++};
++
++struct X10CycleCandidates {
++  std::array<std::array<uint2, PROOFSIZE>, MAXSOLS> edges{};
++  u32 count = 0;
++  unsigned fault = 0;
++};
++
++// CPU only. Copy endpoints out of the survivor slot before the slot is reused.
++template <typename StopRequested>
++X10CycleCandidates x10_find_cycle_candidates(graph<word_t> &cg, const uint2 *edges,
++                                             u32 nedges, StopRequested stop_requested) {
++  X10CycleCandidates candidates;
++  if (stop_requested())
++    return candidates;
++  cg.reset();
++  const auto prior_overflows = cg.compressu->overflows + cg.compressv->overflows;
++  for (u32 i = 0; i < nedges; i++) {
++    if ((i & 1023) == 0 && stop_requested())
++      return candidates;
++    if (edges[i].x > EDGEMASK || edges[i].y > EDGEMASK) {
++      candidates.fault = X10_INVALID_TAIL;
++      break;
++    }
++    cg.add_compress_edge(edges[i].x, edges[i].y);
++    if (cg.search_limited || cg.nsols == MAXSOLS)
++      break;
++  }
++  if (cg.compressu->overflows + cg.compressv->overflows != prior_overflows)
++    candidates.fault |= X10_COMPRESSOR;
++  if (cg.search_limited)
++    candidates.fault |= X10_SEARCH_LIMIT;
++  if (cg.nsols == MAXSOLS)
++    candidates.fault |= X10_CANDIDATE_LIMIT;
++  if (!candidates.fault && !stop_requested()) {
++    candidates.count = cg.nsols;
++    for (u32 s = 0; s < candidates.count; ++s)
++      for (u32 j = 0; j < PROOFSIZE; ++j)
++        candidates.edges[s][j] = edges[cg.sols[s][j]];
++  }
++  return candidates;
++}

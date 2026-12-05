@@ -1,7 +1,7 @@
 @echo off
 rem SPDX-License-Identifier: GPL-3.0-or-later
 rem Run with the Windows x64 MSVC, CUDA and CMake tools on PATH.
-rem Pass the pinned extended TARI source directory with both X10 patches applied.
+rem Pass the pinned extended TARI source directory with the X10 patches applied.
 setlocal
 if "%~1"=="" exit /b 2
 if "%~2"=="" exit /b 2

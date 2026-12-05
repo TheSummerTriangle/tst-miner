@@ -354,3 +354,8 @@ derivation. The patch retains the original headers and notices in the source
 tree. The original TST CUDA V2 and consensus sources are linked as the bounded
 same-job fallback and proof verifier. See [X10.2](X10-EXACT.md) for build and
 qualification details.
+
+X10.3 applies [`x10-async.patch`](../research/x10/x10-async.patch) after
+the two X10.2 patches. It refactors the same `mean_c29.cu` host search
+into `x10_cycle_search.hpp` under the same GPL-2.0-or-later alternative.
+The extracted source retains Tromp/Vadura attribution.

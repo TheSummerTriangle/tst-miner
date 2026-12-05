@@ -195,3 +195,7 @@ X10.2 reuses the same three solver files from the same pin and applies
 patch. The CUDA trimmer, graph and compressor keep the GPL-2.0-or-later
 alternative and original attribution. No new upstream or binary dependency
 is admitted.
+
+[`x10-async.patch`](../research/x10/x10-async.patch) uses the same pin and
+extracts the bounded CPU search from `mean_c29.cu` into
+`x10_cycle_search.hpp` with the same GPL-2.0-or-later terms and attribution.
