@@ -1,0 +1,98 @@
+{
+  "schema": "tst-amd-generation-decomposition-v1",
+  "phase": "3E.4",
+  "base_commit": "d4fc9627cd0f9aaa9ca41c8bdce427edb0c7ea4e",
+  "branch": "phase3e/opencl-staged-generation",
+  "purpose": "Decompose outright generation into hash, bucket atomic reservation and scatter/store components before deciding whether hierarchical staged generation or atomic-reservation optimisation has enough headroom to pursue.",
+  "hardware": {
+    "device": "Deneb dedicated AMD RX Vega 56/64 (gfx900, Vega 10 XL/XT)",
+    "pci_bus": "verified development BDF (redacted)",
+    "pci_id": "1002:687f",
+    "compute_units": 56,
+    "vram_bytes": 8589934592,
+    "runtime": "Rusticl/radeonsi OpenCL 3.0, ACO, DRM 3.64, Linux 7.0.0-30-generic, driver 26.0.3-1ubuntu1",
+    "frontier_inference_gpu": "separate, untouched",
+    "frontier_touched": false
+  },
+  "probe": {
+    "role": "temporary standalone generation-decomposition probe; not committed to the repository",
+    "source_sha256": "e937ad54e9476f3736ec054575f463170d959a5ca662dbca22fb23f03e4381e0",
+    "appended_kernels_sha256": "a6f0ca034cd7910dc9311c8a9b5bd92636ad0dc05c0a387237989337c96a2f8a",
+    "kernels_cl_sha256": "1dc9ed9e79cc76060aa29ef789bd21a9d5c6e4af2c57d90fe842a7830a18e22e",
+    "binary_sha256": "414097b824239c6173aa7b5e1c48a17002e03f48006259199bd53f52154a5aee",
+    "kernels_cl_modified": false,
+    "solver_binary_modified": false,
+    "build_options": "-O2 -std=c++17 -lOpenCL; OpenCL C 1.2 -DTST_SHARD_INDEXING=1"
+  },
+  "method": {
+    "edges": 536870912,
+    "edge_bits": 29,
+    "bucket_node_bits": 14,
+    "buckets": 32768,
+    "shards": 4,
+    "first_plane_capacity": 17407,
+    "workitems": 8388608,
+    "warmup_passes": 1,
+    "measured_passes": 7,
+    "timing": "OpenCL event profiling, one kernel dispatch per measured variant, median over seven alternating measured passes",
+    "variants": [
+      "generate: the unmodified generation kernel",
+      "hash: SipHash block + fold only, no scatter",
+      "hash+atomic: hash plus one atomic_inc per edge into 32768 bucket counters",
+      "hash+store: hash plus scattered bucket store with a multiply-based slot (diagnostic only)",
+      "plain+atomic: PRNG edges, atomic_inc only",
+      "plain+store: PRNG edges, scattered store only"
+    ],
+    "caveat": "hash+store and plain+store use a different slot formula than the production append and are reported only for separation, not as an additive model of the fused kernel."
+  },
+  "raw_medians_s": {
+    "generate": {"median": 0.177098, "min": 0.176924, "max": 0.179864},
+    "hash": {"median": 0.088050, "min": 0.087808, "max": 0.088532},
+    "hash_atomic": {"median": 0.093410, "min": 0.093115, "max": 0.093665},
+    "hash_store": {"median": 0.231199, "min": 0.231139, "max": 0.231271},
+    "plain_atomic": {"median": 0.027015, "min": 0.026996, "max": 0.027167},
+    "plain_store": {"median": 0.164194, "min": 0.164126, "max": 0.164370}
+  },
+  "derived": {
+    "atomic_delta_s": 0.005360,
+    "atomic_fraction_of_hash": 0.060875,
+    "atomic_fraction_of_generate": 0.030266,
+    "append_delta_s": 0.089048,
+    "append_fraction_of_generate": 0.502817,
+    "extra_full_hash_stage_s": 0.088050,
+    "extra_hash_stage_vs_atomic_budget": 16.427,
+    "complete_graph_context": {
+      "mean_solution_free_graph_s": 0.808978,
+      "control_generation_device_s": 0.264092,
+      "control_trim_device_s": 0.408728,
+      "atomic_fraction_of_complete_graph": 0.006626,
+      "atomic_fraction_of_trim_device": 0.013115
+    }
+  },
+  "interpretation": {
+    "dominant_cost": "hash and the scatter/append path dominate generation; atomic reservation is a small single-digit fraction",
+    "atomic_headroom": "At most 0.00536 s (3.03% of generation, 0.66% of a complete graph) is recoverable even by a perfect atomic-reservation change.",
+    "staged_generation_bound": "A hierarchical staged scheme adds at least one extra full hash/stage pass over 2^29 edges, 0.088050 s, which is 16.4x the entire atomic budget before any staging overhead.",
+    "store_opportunity": "The dominant lever is eliminating redundant full-edge write/read traffic, not atomic contention."
+  },
+  "safety": {
+    "mode": "bounded offline standalone probe on the dedicated development GPU only",
+    "live_mining": false,
+    "hardware_control_change": false,
+    "temperature_before_c": 19.0,
+    "temperature_after_c": 31.0,
+    "thermal_stop": false,
+    "frontier_inference_untouched": true,
+    "duration_bound_s": 180
+  },
+  "decision": {
+    "status": "no-go",
+    "suspend": [
+      "hierarchical staged generation",
+      "atomic-reservation optimisation"
+    ],
+    "reason": "Measured atomic headroom is 3.03% of generation and 0.66% of a complete graph, below the credible-gain threshold; a staged scheme's minimum extra hash stage alone exceeds the entire atomic budget by 16.4x.",
+    "retained_default": "unchanged accepted control: --batched --early-trim --hash-batch --kernel-efficiency --pipeline --shard-indexing --deferred-recovery",
+    "next": "Phase 3F.1 investigates exact graph-reduction and cycle-search alternatives, prioritising elimination of redundant full-edge traffic over atomic rewrites."
+  }
+}

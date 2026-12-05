@@ -31,3 +31,9 @@ Phase 3E.3 compact-record prototype, three paired complete-graph screens, a
 PWM-readback diagnosis. The compact path is exact and 1.812 GiB smaller but
 28–30% slower; the accepted deferred control is unchanged. PPT is sampled sensor
 data, not board power.
+
+[phase3e4-opencl-generation-decomposition.json](phase3e4-opencl-generation-decomposition.json)
+retains the Phase 3E.4 generation decomposition. Atomic reservation is 3.03% of
+generation and 0.66% of a complete graph, so hierarchical staged generation and
+atomic-reservation optimisation are recorded as no-go. The probe did not modify
+the solver or kernels.
