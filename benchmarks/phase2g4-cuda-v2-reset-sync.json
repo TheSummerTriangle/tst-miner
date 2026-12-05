@@ -1,0 +1,206 @@
+{
+ "phase": "2G.4 CUDA execution efficiency \u2014 redundant per-pass reset synchronization",
+ "base_commit": "72f0cbb (negative 2G.3 receipt; solver tree equal to accepted 07c6fbd)",
+ "code_commit": "d39a308 (V2Executor::reset_counter drops the redundant synchronize + 4-byte status copy)",
+ "revert_commit": "101c64b (prototype removed from tree; reachable in branch history)",
+ "binary_sha256": {
+  "ctrl": "e712bb200adfc39b07608df29eb90a1f09c6649c08f20c84f38b8b0a9e7074e1",
+  "sync_drop": "e6ac08deb8a3aa6eff7d99c59fe70ffb562ebccc8191e6b88bf99d4b91ca03e5"
+ },
+ "hardware": "NVIDIA GeForce RTX 3080 12 GB, SM 8.6, Windows, driver 621.01, 350 W limit, CUDA 13.5 / MSVC Release, stock clocks",
+ "bottleneck_evidence": {
+  "per_graph_execution_calls_nonce41": {
+   "ctrl": {
+    "synchronizations": 275,
+    "transfers": 389,
+    "trimming_seconds": 0.1542542
+   },
+   "sync_drop": {
+    "synchronizations": 146,
+    "transfers": 260,
+    "trimming_seconds": 0.1519339
+   }
+  },
+  "note": "127 of the synchronizations occur with a provably empty stream: the preceding counter() already synchronized and validated the sticky error word, and no V2 chunk call queues work before reset_counter. WDDM host cost of an empty synchronize plus a 4-byte pageable device-to-host copy is ~10-15 us, matching the observed ~1.7 ms/graph trimming reduction. Per-pass fixed overhead also bounds the late-pass floor (0.123 ms/pass at 4-195 edges/bucket from the 2G.2 pass curve).",
+  "amd_considered": "The accepted AMD OpenCL solver pipelines per-pass status via in-order 8-byte staging copies consumed at batch boundaries, and short-circuits finish when the queue is clean. Full adoption (AMD snapshot batching or CUDA Graph replay of the [memset,memset,kernel] per-pass chain) requires the host round loop to accept deferred per-pass removed counts, which conflicts with the native validation harness: DifferentialNative and CancelNativeWork wrap the executor per pass and require exact per-pass counter() returns (cancellation stage 4 fires at a filter call; trim_passes==4/==2 assertions). Those paths were therefore not adopted; the bounded, harness-compatible subset was tested."
+ },
+ "method": "Same as phase2g2/2g3: 28 graphs/process, nonces 0..27, seed 0, 29 bits, 64 rounds (128 side passes); window = completion 4..27 (23 graphs) from ~0.2 s polling (+/-3%); trapezoidal gross board energy; steady_gps from batch_summary; GPU confirmed idle before each process; 80 C thermal stop; 120 s watchdog. Screen s1 ctrl-first; matched pairs m1 sync-first, m2 ctrl-first, m3 sync-first.",
+ "results": {
+  "s1-ctrl": {
+   "gps": 2.923779,
+   "mean_w": 247.242176,
+   "gpj": 0.011826,
+   "steady_gps": 2.931144,
+   "trim": 0.158048,
+   "gen": 0.103522,
+   "rec": 0.079532,
+   "peak_mib": 7886,
+   "max_temp": 40.19,
+   "complete": 28,
+   "cands": 0
+  },
+  "s1-sync": {
+   "gps": 2.875508,
+   "mean_w": 247.892411,
+   "gpj": 0.0116,
+   "steady_gps": 2.92796,
+   "trim": 0.155527,
+   "gen": 0.103593,
+   "rec": 0.082588,
+   "peak_mib": 7886,
+   "max_temp": 41.25,
+   "complete": 28,
+   "cands": 0
+  },
+  "m1-ctrl": {
+   "gps": 2.898314,
+   "mean_w": 249.350174,
+   "gpj": 0.011623,
+   "steady_gps": 2.918425,
+   "trim": 0.158878,
+   "gen": 0.103828,
+   "rec": 0.079957,
+   "peak_mib": 7886,
+   "max_temp": 44.06,
+   "complete": 28,
+   "cands": 0
+  },
+  "m1-sync": {
+   "gps": 2.924013,
+   "mean_w": 249.638651,
+   "gpj": 0.011713,
+   "steady_gps": 2.945477,
+   "trim": 0.155558,
+   "gen": 0.103789,
+   "rec": 0.079987,
+   "peak_mib": 7886,
+   "max_temp": 43.09,
+   "complete": 28,
+   "cands": 0
+  },
+  "m2-ctrl": {
+   "gps": 2.98235,
+   "mean_w": 250.818991,
+   "gpj": 0.01189,
+   "steady_gps": 2.94481,
+   "trim": 0.156229,
+   "gen": 0.104014,
+   "rec": 0.079383,
+   "peak_mib": 7886,
+   "max_temp": 45.5,
+   "complete": 28,
+   "cands": 0
+  },
+  "m2-sync": {
+   "gps": 2.916978,
+   "mean_w": 252.159055,
+   "gpj": 0.011568,
+   "steady_gps": 2.940657,
+   "trim": 0.155903,
+   "gen": 0.104188,
+   "rec": 0.08006,
+   "peak_mib": 7886,
+   "max_temp": 46.59,
+   "complete": 28,
+   "cands": 0
+  },
+  "m3-ctrl": {
+   "gps": 2.881165,
+   "mean_w": 253.338252,
+   "gpj": 0.011373,
+   "steady_gps": 2.915481,
+   "trim": 0.158518,
+   "gen": 0.104248,
+   "rec": 0.080181,
+   "peak_mib": 7886,
+   "max_temp": 48.38,
+   "complete": 28,
+   "cands": 0
+  },
+  "m3-sync": {
+   "gps": 2.891338,
+   "mean_w": 253.04912,
+   "gpj": 0.011426,
+   "steady_gps": 2.917929,
+   "trim": 0.157969,
+   "gen": 0.104321,
+   "rec": 0.080524,
+   "peak_mib": 7886,
+   "max_temp": 47.72,
+   "complete": 28,
+   "cands": 0
+  }
+ },
+ "aggregate_matched_pairs": {
+  "ctrl": {
+   "gps": 2.9214,
+   "steady_gps": 2.9275,
+   "trim": 0.157918,
+   "gpj": 0.011678,
+   "mean_w": 250.19,
+   "peak_mib": 7886,
+   "max_temp": 48.38
+  },
+  "sync_drop": {
+   "gps": 2.902,
+   "steady_gps": 2.933,
+   "trim": 0.156239,
+   "gpj": 0.011577,
+   "mean_w": 250.68,
+   "peak_mib": 7886,
+   "max_temp": 47.72
+  }
+ },
+ "aggregate_delta_percent_sync_vs_ctrl": {
+  "gps": -0.666,
+  "steady_gps": 0.189,
+  "trim": -1.063,
+  "gpj": -0.868,
+  "gen": 0.067,
+  "rec": 1.287,
+  "per_pair_trim_percent": [
+   -1.595,
+   -2.089,
+   -0.209,
+   -0.346
+  ],
+  "pairs_trim_faster": 4,
+  "pairs_steady_improved": 2,
+  "pairs_gps_improved": 2,
+  "pairs_gpj_improved": 2
+ },
+ "correctness": {
+  "native_reduced_v2_assertions": {
+   "sync_drop_binary": 403,
+   "result": "pass"
+  },
+  "nonce41_full_differential": {
+   "survivors": 132054,
+   "identical": "both binaries",
+   "proof": "identical 32-edge proof equal to the retained officially accepted seed-0 nonce-41 proof",
+   "trim_passes": 128,
+   "work_steps": "identical 207233285477",
+   "peak_mib_both": 7886,
+   "after_mib": 0,
+   "result": "pass"
+  },
+  "benchmark_pair_graph_identity": {
+   "pairs": 4,
+   "graphs_per_pair": 28,
+   "fields": [
+    "nonce",
+    "status",
+    "survivors",
+    "trim_passes",
+    "graphs_completed",
+    "work_steps",
+    "candidates"
+   ],
+   "mismatches": 0,
+   "synchronizations_sync_binary": 146,
+   "result": "pass"
+  },
+  "note": "Removing the reset status check keeps every overflow fail-closed: the sticky error word is still read by the same pass's counter() check_status, one host call later; forced generation, destination and hash overflow assertions pass. Cancellation, reuse and stale-identity paths are unchanged (host loop untouched). The historical mainnet fixture gate remains OPEN. Compute Sanitizer not run: prototype rejected and removed."
+ },
+ "decision": "Reject and remove. The change does exactly what it claims: synchronizations 275->146 (-47%), transfers 389->260 (-33%), trimming -1.06% (4/4 pairs, ~1.7 ms/graph, ~10x the same-binary trim spread). But end-to-end metrics do not move beyond noise: steady GPS +0.19% (2/4 pairs), polled GPS -0.65%, graphs/J -0.87%, board power +0.5 W, peak VRAM unchanged. At steady state the GPU, not the ~13 us/pass host chain, is the binding constraint, so the phase bar 'reject improvements within measurement noise' applies. Prototype preserved at d39a308 in branch history only. Larger host-side gains require AMD-style deferred per-pass status consumption, which the per-pass native validation harness currently precludes."
+}
